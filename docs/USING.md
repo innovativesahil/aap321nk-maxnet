@@ -22,7 +22,7 @@ the main router is off get none.
 | WISP, repeater | Cyan | Blinking cyan |
 
 The white light blinks while the box starts. It blinks fast during WPS pairing, while the mode changes, and after Wi-Fi is switched on with the button until all
-networks are on the air (about a minute for 5 GHz at 160 MHz; presses are ignored meanwhile). Three slow flashes: Wi-Fi off. It and is steady
+networks are on the air (about a minute for 5 GHz at 160 MHz; presses are ignored meanwhile). Three slow flashes: Wi-Fi off. It is steady
 in the button menu. You can also keep it on all the time under Device & Hardware. Each colour is only on or off: the red
 and blue pins have no hardware dimming.
 
