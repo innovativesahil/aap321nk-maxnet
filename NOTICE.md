@@ -16,7 +16,10 @@ changed. They are only meant to be used with a MaxNet checkout, and our licence 
 the Wi-Fi and offload cores, and the Wi-Fi board file from the Nokia stock firmware. Each part keeps its own licence. The
 source of the GPL parts is what `scripts/build.sh` downloads, at the exact versions named there, plus the patches here.
 
-**Not included:** a built image, the stock firmware, and the Wi-Fi board file as a separate file.
+**Included in `image/`:** a built image, so the paragraph above applies to it. **In `ui/photos/`:** two pictures of the
+router that show the Nokia logo. Nokia is a trademark of its owner.
+
+**Not included:** the stock firmware, and the Wi-Fi board file as a separate file.
 
 If you pass on such an image, you also have to follow the licences of everything in it. For the GPL parts that means
 offering the matching source. For MaxNet, ask its author.

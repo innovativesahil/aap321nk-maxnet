@@ -3,3 +3,5 @@
 image/*.ubi binary
 image/owrt_Image binary
 image/owrt_mem.dtb binary
+/image/** -text
+*.webp binary

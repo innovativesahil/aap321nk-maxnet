@@ -4,8 +4,8 @@ A port of [MaxNet OS](https://github.com/ohhmax/maxnet) (an OpenWrt-based router
 indoor unit Airtel ships with its 5G fixed-wireless service. It adds Qualcomm **NSS hardware offload**, which MaxNet
 does not have on this chip.
 
-This repository holds the port (board files, patches, our own additions and the build script), but
-no ready-made image. MaxNet, OpenWrt and the offload stack are downloaded from their own projects during the build.
+This repository holds the port (board files, patches, our own additions and the build script) and a
+[ready-made image](image/README.md). MaxNet, OpenWrt and the offload stack are downloaded from their own projects during the build.
 
 > **Read this first**
 > - Independent hobby work. Not made, approved or supported by MaxNet, Nokia, Airtel or Qualcomm.
@@ -45,7 +45,7 @@ only boots firmware signed by the vendor. AKoo7's kit lets the stock system star
 self-built one, without changing anything signed. You need that kit to use this port: get it from their repository.
 
 ## Use it
-1. [Build the image](docs/BUILD.md)
+1. Take the [ready-made image](image/README.md), or [build it yourself](docs/BUILD.md)
 2. [Install it](docs/INSTALL.md)
 3. [Fallback address, mesh mode and recovery](docs/USING.md)
 

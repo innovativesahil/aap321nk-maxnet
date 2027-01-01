@@ -2,5 +2,3 @@
 /wifi/board.bin
 __pycache__/
 *.pyc
-/image/
-/ui/photos/
