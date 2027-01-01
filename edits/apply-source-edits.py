@@ -627,6 +627,50 @@ fi
 except Exception as e:
     warns.append(f"no updates: skipped ({e})")
 
+# ---- 24. Wi-Fi on/off button: show what happens. 5 GHz at 160 MHz needs a minute of radar check after
+# "on"; without a sign of life people press again, which turned Wi-Fi off again. ----
+try:
+    P = "files/etc/rc.button/reset"
+    swap(P, """				mkdir "$ldir" 2>/dev/null || exit 0
+""", """				[ -n "$(find "$ldir" -maxdepth 0 -mmin +3 2>/dev/null)" ] && rm -rf "$ldir"
+				mkdir "$ldir" 2>/dev/null || { logger -t maxnet_button "${label}: Wi-Fi is still starting, press ignored"; exit 0; }
+				rm -f /tmp/wps_pair # ends a running WPS pairing
+""", "wifi button: one change at a time")
+    swap(P, """				uci commit wireless 2>/dev/null || true
+				wifi reload >/dev/null 2>&1 || true
+			) &
+""", """				uci commit wireless 2>/dev/null || true
+				renew_led_lease 110
+				leds_all_off
+				if [ "$any_enabled" = "1" ]; then
+					logger -t maxnet_button "${label}: Wi-Fi OFF"
+					led_blink_trigger "$(sig_led blue || true)" 700 300 # three slow flashes
+					wifi reload >/dev/null 2>&1 || true
+					sleep 3
+				else
+					logger -t maxnet_button "${label}: Wi-Fi ON, waiting for all networks"
+					led_blink_trigger "$(sig_led blue || true)" 150 150 # fast until 2.4 and 5 GHz are on the air
+					wifi reload >/dev/null 2>&1 || true
+					local want=0 up=0 t=0 i
+					for r in $target_ifaces; do
+						[ "$(uci -q get "wireless.$(uci -q get "wireless.${r}.device").disabled")" = "1" ] || want=$((want + 1))
+					done
+					while [ "$t" -lt 90 ]; do
+						sleep 2; t=$((t + 2)); up=0
+						for i in $(ubus list 'hostapd.phy*' 2>/dev/null); do
+							[ "$(ubus call "$i" get_status 2>/dev/null | jsonfilter -e '@.status' 2>/dev/null)" = "ENABLED" ] && up=$((up + 1))
+						done
+						[ "$up" -ge "$want" ] && break
+					done
+					logger -t maxnet_button "${label}: $up of $want networks on the air after ${t}s"
+				fi
+				leds_all_off
+				clear_led_lease
+			) &
+""", "wifi button: white light shows off / starting")
+except Exception as e:
+    warns.append(f"wifi button: skipped ({e})")
+
 # ---- summary -----------------------------------------------------------------
 print("APPLIED:")
 for c in changes: print(f"  + {c}")

@@ -11,8 +11,8 @@ import { computeRgbLedState } from './22-device-info-health.js';
 
 export { ROUTER_IMG_FRONT };
 
-// Centres and sizes in pixels of the 216 x 438 rear picture
-const W = 216, H = 438;
+// Centres and sizes in pixels of the 216 x 408 rear picture
+const W = 216, H = 408;
 const SPOTS = [
   { id: 'wps', label: 'WPS', x: 107, y: 43, w: 32, h: 32, round: true },
   { id: 'reset', label: 'Reset', x: 107, y: 83, w: 20, h: 20, round: true },
@@ -20,6 +20,20 @@ const SPOTS = [
   { id: 'lan2', label: 'LAN 2', x: 107, y: 214, w: 50, h: 57 },
   { id: 'wan', label: 'WAN', x: 107, y: 292, w: 50, h: 57 }
 ];
+
+// Grille (same height all around) and the white ring it stands on, below the picture of the body
+const RIBS = [-75, -60, -45, -30, -15, 0, 15, 30, 45, 60, 75].map(a => {
+  const c = Math.cos(a * Math.PI / 180), x = 71 + 68 * Math.sin(a * Math.PI / 180), w = 1 + 4 * c;
+  return `<path d="M${(x - w / 2).toFixed(1)} ${(9 + 13 * c).toFixed(1)}h${w.toFixed(1)}v14.4h-${w.toFixed(1)}z"/>`;
+}).join('');
+const BASE = `<svg class="rtr-base" viewBox="0 0 142 43" aria-hidden="true"><defs>
+  <linearGradient id="rtrRing"><stop offset="0" stop-color="#c3c8cf"/><stop offset=".25" stop-color="#fdfdfd"/><stop offset=".6" stop-color="#f3f4f6"/><stop offset="1" stop-color="#a4abb5"/></linearGradient>
+  <linearGradient id="rtrDark"><stop offset="0" stop-color="#050608"/><stop offset=".4" stop-color="#181b1f"/><stop offset="1" stop-color="#030405"/></linearGradient></defs>
+  <path fill="url(#rtrRing)" d="M0 24A71 13.5 0 0 1 142 24V28A71 13.5 0 0 1 0 28Z"/>
+  <path fill="url(#rtrDark)" d="M3 0V24A68 13 0 0 0 139 24V0Z"/><g fill="#33383f">${RIBS}</g></svg>`;
+
+// Name below the power jack, drawn like the one on the front
+const NAME = '<svg class="rtr-name" viewBox="0 0 52 12" aria-label="Nokia"><path d="M1.5 11V1.5L10 10.5M17.5 1.2a4.8 4.8 0 1 0 .01 0M33 1.2L26.5 6L33 10.8M37 1V11M41 11L45.8 1.5L50.5 11M43.2 7.6H48.8"/></svg>';
 
 const ACTIONS = {
   toggle_ap_mode: 'Router / AP mode', wifi_toggle: 'Wi-Fi on/off', led_stealth: 'Lights on/off',
@@ -96,12 +110,14 @@ export function mountRouterPhoto(bodyEl, node) {
   const box = document.createElement('div');
   box.className = 'rtr-photo';
   box.innerHTML = `
-    <div class="rtr-pics">
+    <div class="rtr-pics"><div class="rtr-body">${BASE}
       <div class="rtr-rear"><img src="${ROUTER_IMG_REAR}" alt="Router, back">
+        ${NAME}
         ${SPOTS.map(s => `<button type="button" class="rtr-spot${s.round ? ' is-round' : ''}" data-spot="${s.id}" aria-label="${s.label}"
           style="left:${pc(s.x - s.w / 2, W)};top:${pc(s.y - s.h / 2, H)};width:${pc(s.w, W)};height:${pc(s.h, H)}"></button>`).join('')}
       </div>
-    </div>
+      <i class="rtr-top"></i>
+    </div></div>
     <div class="rtr-rows">
       ${SPOTS.map(s => `<button type="button" class="rtr-row${s.round ? '' : ' is-port'}" data-spot="${s.id}"><b>${s.label}</b><span class="rtr-row-sub">--</span></button>`).join('')}
     </div>`;

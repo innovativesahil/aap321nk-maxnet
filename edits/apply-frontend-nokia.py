@@ -142,7 +142,7 @@ swap(T, "import { formatBackhaulLabel } from './23-opmode-mesh.js';\n", "import 
 swap(T, "        bodyEl.innerHTML = `<div class=\"mn-surface-group topo-info-list\">${rows}</div>`;\n",
      "        bodyEl.innerHTML = `<div class=\"mn-surface-group topo-info-list\">${rows}</div>`;\n        if (target.id === 'root' && !isPort) mountRouterPhoto(bodyEl, target);\n")
 swap(T, "        const rtrIconBoxH = 30;\n        S.mk(\"rect\", {\n", "        const rtrIconBoxH = 30;\n        if (isRoot) {\n          // The real device instead of a router symbol\n"
-     "          S.mk(\"image\", { href: ROUTER_IMG_FRONT, x: rtrIconBoxX, y: rtrIconBoxY - 3, width: rtrIconBoxW, height: 38 }, chassisG);\n        } else S.mk(\"rect\", {\n")
+     "          S.mk(\"image\", { class: 'rtr-card-img', href: ROUTER_IMG_FRONT, x: rtrIconBoxX, y: rtrIconBoxY - 3, width: rtrIconBoxW, height: 38 }, chassisG);\n        } else S.mk(\"rect\", {\n")
 swap(T, "        if (isMeshNode) {\n          drawMeshNodeIcon(rtrIconBoxX + 15,", "        if (isRoot) {\n          // picture drawn above\n        } else if (isMeshNode) {\n          drawMeshNodeIcon(rtrIconBoxX + 15,")
 swap(T, "        } else if (isRoot) {\n          drawRouterBoxIcon(rtrIconBoxX + 15, rtrIconBoxY + 15, _gwStatusCol, chassisG);\n", "", gone="drawRouterBoxIcon(rtrIconBoxX + 15, rtrIconBoxY + 15, _gwStatusCol")
 
