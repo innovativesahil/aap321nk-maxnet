@@ -1,0 +1,215 @@
+--- a/.github/scripts/write_config.py
++++ b/.github/scripts/write_config.py
+@@ -1,17 +1,25 @@
+ #!/usr/bin/env python3
+-"""Writes minimal OpenWrt .config for JioRouter AX6000
+-Supports both Qualcomm IPQ95xx and MediaTek Filogic architectures:
+-- Qualcomm: JIDU6811, JIDU6911, JIDU6711, JIDU6611, JIDU6411, JIDU6111
+-- MediaTek: JIDU6801, JIDU6401, JIDU6601, JIDU6701, JIDU6201, JIDU6101, JIDU6J01
+-Specialized build: USB 3.0 High-Speed Mobile Tethering + ADB + LAN + Port 80 Web Monitor
++"""Writes minimal OpenWrt .config for MaxNet.
++Supports three SoC targets:
++- qualcommbe : Qualcomm IPQ95xx  (JIDU6811/6911/6711/6611/6411/6111)   [USB]
++- mediatek   : MediaTek Filogic  (JIDU6801/6401/6101/6J01)             [USB]
++- qualcommax : Qualcomm IPQ5018  (Nokia/Airtel AAP321NK IDU)           [NO USB]
++
++AAP321NK PORT (Nokia IDU; re-based onto MaxNet v3.7.72-b77, 2026-12-29):
++The AAP321NK has no USB port, so the USB networking / USB storage+Samba/DuFS / ADB
++stack and the ttyd web terminal are NOT built for qualcommax. Those packages live in
++`peripheral_packages` (added only for qualcommbe + mediatek), not `common_packages`.
++See strip/ for the matching files.
+ """
+ import sys
+ import argparse
++import platform
+ 
+ parser = argparse.ArgumentParser(description="Generate OpenWrt .config for MAXNET Router OS")
+ parser.add_argument("output", nargs="?", default=".config", help="Output .config path")
+-parser.add_argument("--target", choices=["qualcommbe", "mediatek"], default="qualcommbe", help="Hardware SoC target")
++parser.add_argument("--target", choices=["qualcommbe", "mediatek", "qualcommax"], default="qualcommbe", help="Hardware SoC target")
+ args = parser.parse_args()
+ 
++# Packages built for EVERY target (kept for the AAP321NK).
+ common_packages = [
+     # Explicitly strip kernel debug symbols & bloat via OpenWrt CONFIG_KERNEL_* symbols
+@@ -28,47 +36,5 @@
+     "CONFIG_PACKAGE_kmod-gpio-button-hotplug=y",
+ 
+-    # High-Performance USB 3.0 & Mobile Tethering / 5G Cellular Dongle Stack (RNDIS + NCM + CDC Ether + QMI + MBIM + RMNET)
+-    "CONFIG_PACKAGE_kmod-usb3=y",
+-    "CONFIG_PACKAGE_kmod-usb-net=y",
+-    "CONFIG_PACKAGE_kmod-usb-net-rndis=y",
+-    "CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y",
+-    "CONFIG_PACKAGE_kmod-usb-net-cdc-ncm=y",
+-    "CONFIG_PACKAGE_kmod-usb-net-qmi-wwan=y",
+-    "CONFIG_PACKAGE_kmod-usb-net-cdc-mbim=y",
+-    "CONFIG_PACKAGE_kmod-usb-serial-option=y",
+-    "CONFIG_PACKAGE_kmod-rmnet=y",
+-    "CONFIG_PACKAGE_uqmi=y",
+-    "CONFIG_PACKAGE_umbim=y",
+-
+-    # USB Storage, Automount, & Filesystems (Samba4, NTFS-3G, exFAT, EXT4, F2FS)
+-    "CONFIG_PACKAGE_kmod-usb-storage=y",
+-    "CONFIG_PACKAGE_kmod-usb-storage-uas=y",
+-    "CONFIG_PACKAGE_kmod-fs-vfat=y",
+-    "CONFIG_PACKAGE_kmod-fs-ntfs3=y",
+-    "CONFIG_PACKAGE_kmod-fs-exfat=y",
+-    "CONFIG_PACKAGE_kmod-fs-ext4=y",
+-    "CONFIG_PACKAGE_kmod-fs-f2fs=y",
+-    "CONFIG_PACKAGE_kmod-fuse=y",
+-    "CONFIG_PACKAGE_kmod-hwmon-drivetemp=y",
+-    "CONFIG_PACKAGE_kmod-scsi-generic=y",
+-    "CONFIG_PACKAGE_block-mount=y",
+-    "CONFIG_PACKAGE_blkid=y",
+-    "CONFIG_PACKAGE_e2fsprogs=y",
+-    "CONFIG_PACKAGE_tune2fs=y",
+-    "CONFIG_PACKAGE_dosfstools=y",
+-    "CONFIG_PACKAGE_exfat-mkfs=y",
+-    "CONFIG_PACKAGE_exfat-fsck=y",
+-    "CONFIG_PACKAGE_smartmontools=y",
+-    "CONFIG_PACKAGE_psmisc=y",
+-    "CONFIG_PACKAGE_ntfs-3g=y",
+-    "CONFIG_PACKAGE_ntfs-3g-utils=y",
+-    "CONFIG_PACKAGE_samba4-server=y",
+-    "CONFIG_PACKAGE_samba4-libs=y",
+-    "CONFIG_PACKAGE_samba4-utils=y",
+-
+-    # Android Debug Bridge (ADB)
+-    "CONFIG_PACKAGE_adb=y",
+-
+-    # Tailscale WireGuard Mesh VPN
++    # Tailscale WireGuard Mesh VPN (kept on the AAP321NK by request)
+     "CONFIG_PACKAGE_tailscale=y",
+     "CONFIG_PACKAGE_kmod-tun=y",
+@@ -86,11 +52,10 @@
+     "CONFIG_PACKAGE_ip-full=y",
+ 
+-    # IPv6-only PDN / Jio AirFiber ODU Bridge Mode (464XLAT CLAT)
++    # IPv6-only PDN / AirFiber ODU Bridge Mode (464XLAT CLAT)
+     "CONFIG_PACKAGE_kmod-nat46=y",
+     "CONFIG_PACKAGE_464xlat=y",
+ 
+-    # Lightweight Web Monitor (Port 80 Dashboard) & Terminal
++    # Lightweight Web server (Port 80 / MaxNet WebUI backend)
+     "CONFIG_PACKAGE_uhttpd=y",
+-    "CONFIG_PACKAGE_ttyd=y",
+     "CONFIG_PACKAGE_libwebsockets-full=y",
+ 
+@@ -109,4 +74,5 @@
+     "CONFIG_PACKAGE_htop=y",
+     "CONFIG_PACKAGE_curl=y",
++    "CONFIG_PACKAGE_psmisc=y",
+ 
+     # ZRAM Dynamic RAM Compression (ZSTD/LZ4/LZO Enabled) & OOM Protection
+@@ -129,4 +95,53 @@
+ ]
+ 
++# USB tethering + USB storage/Samba/DuFS + ADB + ttyd web terminal.
++# Built ONLY for targets with a usable USB port (qualcommbe, mediatek).
++# NOT built for qualcommax/AAP321NK (no USB port). Mirrors strip/packages-remove.txt.
++peripheral_packages = [
++    # High-Performance USB 3.0 & Mobile Tethering (RNDIS + NCM + CDC Ether + QMI + MBIM + RMNET)
++    "CONFIG_PACKAGE_kmod-usb3=y",
++    "CONFIG_PACKAGE_kmod-usb-net=y",
++    "CONFIG_PACKAGE_kmod-usb-net-rndis=y",
++    "CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y",
++    "CONFIG_PACKAGE_kmod-usb-net-cdc-ncm=y",
++    "CONFIG_PACKAGE_kmod-usb-net-qmi-wwan=y",
++    "CONFIG_PACKAGE_kmod-usb-net-cdc-mbim=y",
++    "CONFIG_PACKAGE_kmod-usb-serial-option=y",
++    "CONFIG_PACKAGE_kmod-rmnet=y",
++    "CONFIG_PACKAGE_uqmi=y",
++    "CONFIG_PACKAGE_umbim=y",
++
++    # USB Storage, Automount, & Filesystems (Samba4, NTFS-3G, exFAT, EXT4, F2FS)
++    "CONFIG_PACKAGE_kmod-usb-storage=y",
++    "CONFIG_PACKAGE_kmod-usb-storage-uas=y",
++    "CONFIG_PACKAGE_kmod-fs-vfat=y",
++    "CONFIG_PACKAGE_kmod-fs-ntfs3=y",
++    "CONFIG_PACKAGE_kmod-fs-exfat=y",
++    "CONFIG_PACKAGE_kmod-fs-ext4=y",
++    "CONFIG_PACKAGE_kmod-fs-f2fs=y",
++    "CONFIG_PACKAGE_kmod-fuse=y",
++    "CONFIG_PACKAGE_kmod-hwmon-drivetemp=y",
++    "CONFIG_PACKAGE_kmod-scsi-generic=y",
++    "CONFIG_PACKAGE_block-mount=y",
++    "CONFIG_PACKAGE_blkid=y",
++    "CONFIG_PACKAGE_e2fsprogs=y",
++    "CONFIG_PACKAGE_tune2fs=y",
++    "CONFIG_PACKAGE_dosfstools=y",
++    "CONFIG_PACKAGE_exfat-mkfs=y",
++    "CONFIG_PACKAGE_exfat-fsck=y",
++    "CONFIG_PACKAGE_smartmontools=y",
++    "CONFIG_PACKAGE_ntfs-3g=y",
++    "CONFIG_PACKAGE_ntfs-3g-utils=y",
++    "CONFIG_PACKAGE_samba4-server=y",
++    "CONFIG_PACKAGE_samba4-libs=y",
++    "CONFIG_PACKAGE_samba4-utils=y",
++
++    # Android Debug Bridge (ADB)
++    "CONFIG_PACKAGE_adb=y",
++
++    # ttyd web terminal
++    "CONFIG_PACKAGE_ttyd=y",
++]
++
+ if args.target == "qualcommbe":
+     target_config = [
+@@ -155,5 +170,5 @@
+ 
+         # Essential built-in SoC clock controllers (CONFIG_IPQ_GCC_9574=y), ethernet & PPE flow acceleration
+-        # Note: kmod-qcom-gcc-ipq9574, kmod-qcom-nsscc-ipq9574 & kmod-shortcut-fe* are absent in OpenWrt 554f401
++        # Note: kmod-qcom-gcc-ipq9574, kmod-qcom-nsscc-ipq9574 & kmod-shortcut-fe* are absent in current OpenWrt
+         "CONFIG_PACKAGE_kmod-pcs-qcom-ipq9574=y",
+         "CONFIG_PACKAGE_kmod-qcom-ppe=y",
+@@ -169,4 +184,30 @@
+         "CONFIG_PACKAGE_ath11k-firmware-qcn9074=y",
+     ]
++elif args.target == "qualcommax":
++    # Nokia/Airtel AAP321NK IDU -- Qualcomm IPQ5018 (2.4G) + QCN6122 (5G), ath11k AHB.
++    # Board support (DTS, device recipe, caldata, port map) is overlaid from
++    # board/ by edits/add-board.py. No USB packages (see above).
++    target_config = [
++        "CONFIG_TARGET_qualcommax=y",
++        "CONFIG_TARGET_qualcommax_ipq50xx=y",
++        "CONFIG_TARGET_MULTI_PROFILE=y",
++        "# CONFIG_TARGET_ALL_PROFILES is not set",
++        "# CONFIG_TARGET_PER_DEVICE_ROOTFS is not set",
++        "CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_airtel_aap321nk=y",
++        # Also emit an initramfs.itb for the UART/TFTP RAM-boot test (handoff pack).
++        "CONFIG_TARGET_ROOTFS_INITRAMFS=y",
++        "CONFIG_DEVEL=y",
++        "CONFIG_CCACHE=y",
++
++        # Qualcomm ath11k Wi-Fi 6 (IPQ5018 integrated 2.4G + QCN6122 5G, both AHB).
++        # No PCI radio on this board. The combined firmware package ships both blobs;
++        # real per-unit caldata is pulled from 0:ART at runtime (board/ hotplug script).
++        "CONFIG_PACKAGE_kmod-qrtr=y",
++        "CONFIG_PACKAGE_kmod-qrtr-smd=y",
++        "CONFIG_PACKAGE_kmod-ath11k=y",
++        "CONFIG_PACKAGE_kmod-ath11k-ahb=y",
++        "CONFIG_PACKAGE_ath11k-firmware-ipq5018-qcn6122=y",
++        # DWMAC/UNIPHY/qca8337 ethernet come from the qualcommax target defaults.
++    ]
+ else: # mediatek
+     target_config = [
+@@ -192,4 +233,19 @@
+ 
+ full_config = target_config + common_packages
++# USB/storage/ADB/ttyd only on targets that have a USB port.
++if args.target in ("qualcommbe", "mediatek"):
++    full_config += peripheral_packages
++
++# MaxNet ships Go services (maxnet_wsd), so the build needs a host Go toolchain.
++# OpenWrt's golang-bootstrap builds Go via the go1.4 C chain, which does NOT run
++# on arm64 hosts ("go-bootstrap cannot be installed on linux/arm64"). On an arm64
++# build host, bootstrap Go from an external toolchain instead. prereqs-ubuntu.sh
++# installs a Go >= 1.24 (needed to bootstrap the feed's Go) at the path below.
++# x86_64 hosts build golang-bootstrap natively, so leave the default there.
++if platform.machine() in ("aarch64", "arm64"):
++    full_config += [
++        "# CONFIG_GOLANG_BUILD_BOOTSTRAP is not set",
++        'CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="/usr/local/go-bootstrap"',
++    ]
+ 
+ with open(args.output, 'w') as f:

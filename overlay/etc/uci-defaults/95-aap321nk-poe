@@ -1,0 +1,21 @@
+#!/bin/sh
+# AAP321NK first-boot: ensure the WAN PoE-out config exists and the applier is
+# enabled so gpio27 is driven on every boot. Default OFF (WAN may face
+# another router). Runs once (uci-defaults). Safe to re-run.
+
+# Seed the config if the overlay copy is somehow missing.
+if ! uci -q get poe.wan >/dev/null 2>&1; then
+	uci -q batch <<-EOF
+		set poe.wan=poe
+		set poe.wan.enabled=0
+		commit poe
+	EOF
+fi
+
+# Enable + start the applier (creates the rc.d S01 link).
+if [ -x /etc/init.d/poe-wan ]; then
+	/etc/init.d/poe-wan enable 2>/dev/null
+	/etc/init.d/poe-wan start 2>/dev/null
+fi
+
+exit 0

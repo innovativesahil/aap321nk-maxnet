@@ -1,0 +1,39 @@
+# Overlay files to DELETE from the MaxNet `files/` tree for the AAP321NK build.
+# Paths are relative to the MaxNet repo root. Only files DEDICATED to a removed
+# feature are listed here; the box has no USB port. Used by apply-strip.sh.
+
+# --- USB WAN / tether / multi-link (no USB port) ---
+files/etc/config/usb_wan
+files/etc/init.d/multilinkd
+files/etc/init.d/usb_tether_watchdog
+files/usr/bin/multilinkd.sh
+files/usr/bin/usb_tether_watchdog.sh
+files/usr/lib/maxnet/fw4_usb_flow_guard.sh
+files/etc/hotplug.d/iface/35-usb-ipv6
+files/etc/hotplug.d/net/10-usb-tether
+files/etc/nftables.d/20-usb-virtual-dnat.nft
+files/www/cgi-bin/usb_wan
+
+# --- ADB phone integration (depends on USB Android) ---
+files/etc/init.d/phone_telemetry
+files/usr/bin/phone_telemetry_poller.sh
+
+# --- USB storage + Samba 4 + DuFS file sharing (no USB storage) ---
+files/etc/config/samba4
+files/etc/init.d/dufs
+files/etc/init.d/maxnet_storage
+files/usr/bin/dufs
+files/usr/bin/maxnet_storage_manager.sh
+files/usr/lib/maxnet/storage_auth.sh
+files/etc/hotplug.d/block/50-pendrive-smb
+files/etc/sysctl.d/99-maxnet-storage.conf
+files/www/cgi-bin/smb_config
+files/www/dufs-assets
+
+# --- ttyd web terminal ---
+files/etc/config/ttyd
+
+# NOTE: KEEP (do NOT delete) — these matched feature greps but are unrelated:
+#   files/etc/hotplug.d/iface/40-maxnet-wwan   (Wi-Fi repeater wwan/wwan6, not USB)
+#   files/usr/lib/maxnet/tailscale_funnel.sh   (Tailscale - kept)
+#   files/www/cgi-bin/tailscale, files/etc/init.d/tailscale (Tailscale - kept)

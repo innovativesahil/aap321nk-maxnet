@@ -1,0 +1,108 @@
+#!/bin/sh /etc/rc.common
+# WAN-port PoE-out (PSE) control.
+#
+# gpio27 on the IPQ5018 TLMM is the PSE enable and it is ACTIVE LOW:
+#     out low  = PoE ON          out high = PoE OFF
+#
+# How that was established (2026-11-11): on stock, PoE was toggled from the web UI
+# (X_ASB_COM_POEEnabled on WANEthernetInterfaceConfig) and /sys/kernel/debug/gpio was
+# diffed across each change. gpio27 was the only pin that tracked the setting in both
+# directions over 7 samples. gpio12 (LED) and gpio36 (MDC) wobble on their own and are
+# NOT related, despite correlating by chance in the first capture. gpio39 is unrelated too.
+#
+# There is no upstream OpenWrt mechanism for this: poemgr / realtek-poe drive managed PSE
+# controller chips over a management bus, and the kernel pse-pd framework needs DTB nodes
+# plus ethtool. This port is passive PoE -- a dumb GPIO load switch -- so it gets a plain
+# UCI option instead:  uci set poe.wan.enabled=0; /etc/init.d/poe-wan reload
+START=01
+
+EXTRA_COMMANDS="on off status"
+EXTRA_HELP="	on      turn WAN PoE on now (does not change the stored config)
+	off     turn WAN PoE off now (does not change the stored config)
+	status  show the current state of the PSE enable line"
+
+PIN=27
+TLMM_BASE=0x01000000		# matches reg = <0x1000000 0x300000> in the hand-off DTB
+
+log() { echo "poe-wan: $*" > /dev/kmsg 2>/dev/null; }
+
+# Resolve the sysfs gpio number. The gpiochip base DIFFERS between firmwares -- 465 on
+# stock, 512 on mainline -- so it must be read at runtime, never hardcoded.
+gpio_num() {
+	for c in /sys/class/gpio/gpiochip*; do
+		[ -r "$c/base" ] || continue
+		case "$(cat "$c/label" 2>/dev/null)" in
+			*pinctrl*|*tlmm*|*TLMM*) echo $(( $(cat "$c/base") + PIN )); return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# $1 = pad level to drive: 0 = PoE on, 1 = PoE off.
+# Preferred path is sysfs: the value is held by the pad after the process exits and even
+# after unexport, which is what stock relies on. gpioset would NOT hold -- libgpiod
+# releases the line on exit and the pin would fall back.
+via_sysfs() {
+	[ -w /sys/class/gpio/export ] || return 1
+	n=$(gpio_num) || return 1
+	[ -d /sys/class/gpio/gpio$n ] || echo $n > /sys/class/gpio/export 2>/dev/null
+	[ -d /sys/class/gpio/gpio$n ] || return 1
+	echo out > /sys/class/gpio/gpio$n/direction 2>/dev/null || return 1
+	echo "$1" > /sys/class/gpio/gpio$n/value    2>/dev/null || return 1
+	log "level=$1 via sysfs (gpio$n)"
+	return 0
+}
+
+# Fallback for a kernel without CONFIG_GPIO_SYSFS. NOTE: busybox devmem is not built into
+# the current image, so this cannot presently fire; kept because it is correct if sysfs goes.
+# GPIO_CFG    = TLMM_BASE + PIN*0x1000   [1:0] pull, [5:2] func, [8:6] drive, [9] OE
+# GPIO_IN_OUT = GPIO_CFG + 4             bit [1] = output value
+# 0x2c1 = OE=1, drive=011 (8 mA), func=0 (gpio), pull=01 (down) -- as stock leaves it.
+via_devmem() {
+	command -v devmem >/dev/null 2>&1 || return 1
+	cfg=$(printf '0x%08x' $((TLMM_BASE + PIN * 0x1000)))
+	io=$(printf  '0x%08x' $((TLMM_BASE + PIN * 0x1000 + 4)))
+	[ "$1" = 0 ] && v=0x0 || v=0x2
+	devmem "$cfg" 32 0x2c1 2>/dev/null || return 1
+	devmem "$io"  32 "$v"  2>/dev/null || return 1
+	log "level=$1 via devmem (cfg=$cfg io=$io)"
+	return 0
+}
+
+set_level() {
+	via_sysfs "$1" || via_devmem "$1" || { log "FAILED to drive gpio$PIN"; return 1; }
+	return 0
+}
+
+apply() {
+	en=$(uci -q get poe.wan.enabled)
+	[ -n "$en" ] || en=0			# default OFF if the config is missing
+	if [ "$en" = 1 ]; then
+		set_level 0 && log "PoE ON  (poe.wan.enabled=$en)"
+	else
+		set_level 1 && log "PoE OFF (poe.wan.enabled=$en)"
+	fi
+	return 0
+}
+
+# No stop(): rc.common runs stop at shutdown and on restart, and cutting power to the
+# outdoor unit there would be a nasty surprise. Use "off" to deliberately turn it off.
+boot()   { apply; }
+start()  { apply; }
+reload() { apply; }
+on()     { set_level 0 && echo "WAN PoE: ON"; }
+off()    { set_level 1 && echo "WAN PoE: OFF"; }
+
+status() {
+	n=$(gpio_num) || { echo "WAN PoE: cannot resolve gpio$PIN"; return 1; }
+	v=$(cat /sys/class/gpio/gpio$n/value 2>/dev/null)
+	case "$v" in
+		0) s="ON" ;;
+		1) s="OFF" ;;
+		*) s="unknown (pin not exported)" ;;
+	esac
+	echo "WAN PoE: $s   (gpio$n = ${v:-?}, active low)"
+	echo "config : poe.wan.enabled=$(uci -q get poe.wan.enabled || echo '<unset, defaults to 0>')"
+	[ -r /sys/kernel/debug/gpio ] && grep -E "^ *gpio$PIN *:" /sys/kernel/debug/gpio
+	return 0
+}

@@ -1,0 +1,5 @@
+/work/
+/wifi/board.bin
+__pycache__/
+*.pyc
+/image/

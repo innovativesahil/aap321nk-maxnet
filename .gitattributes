@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.patch -whitespace
+image/*.ubi binary
+image/owrt_Image binary
+image/owrt_mem.dtb binary

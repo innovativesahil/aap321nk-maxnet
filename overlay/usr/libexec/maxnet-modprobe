@@ -1,0 +1,10 @@
+#!/bin/sh
+# Kernel module helper (kernel.modprobe). Asking about an interface that does not exist
+# makes the kernel request "netdev-<name>" and then "<name>"; /sbin/modprobe rescans every
+# module file for each (~80 ms CPU). Answer those at once: exit 0 also skips the second one.
+for n; do :; done
+case "$n" in
+netdev-gre0|netdev-gretap0|netdev-erspan0|netdev-tunl0|netdev-sit0|netdev-ip_vti0|netdev-ip6tnl0|netdev-ip6gre0|netdev-ip6_vti0) ;;
+netdev-*) exit 0 ;;
+esac
+exec /sbin/modprobe "$@"

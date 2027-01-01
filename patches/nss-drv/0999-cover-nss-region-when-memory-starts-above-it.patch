@@ -1,0 +1,50 @@
+Subject: [PATCH] nss-drv: cover the NSS region when /memory starts above it
+
+--- a/nss_core.c
++++ b/nss_core.c
+@@ -551,6 +551,37 @@
+ 	nss_info_always("Using default NSS reserved-memory size of 0x%x !\n", SZ_8M);
+ 
+ 	return SZ_8M;
++}
++
++/*
++ * nss_ddr_cover_nss_region()
++ *	Linux may be given less than all of the DDR, with /memory starting above
++ *	the NSS reserved region. The firmware needs the real start of the DDR.
++ */
++static void nss_ddr_cover_nss_region(struct nss_mmu_ddr_info *mmu)
++{
++	struct device_node *common_node, *memory_node;
++	struct resource r;
++	int ret;
++
++	common_node = of_find_compatible_node(NULL, NULL, "qcom,nss-common");
++	if (!common_node)
++		return;
++
++	memory_node = of_parse_phandle(common_node, "memory-region", 0);
++	of_node_put(common_node);
++	if (!memory_node)
++		return;
++
++	ret = of_address_to_resource(memory_node, 0, &r);
++	of_node_put(memory_node);
++	if (ret || (uint32_t)r.start >= mmu->start_address)
++		return;
++
++	mmu->ddr_size += mmu->start_address - (uint32_t)r.start;
++	mmu->start_address = (uint32_t)r.start;
++	nss_info_always("DDR start moved down to the NSS region: %x size %x\n",
++			mmu->start_address, mmu->ddr_size);
+ }
+ 
+ /*
+@@ -631,6 +662,7 @@
+ 				if (avail_ddr > mmu->ddr_size)
+ 					mmu->ddr_size = (avail_ddr + (63 << 20))
+ 							& (~63 << 20);
++				nss_ddr_cover_nss_region(mmu);
+ 				return;
+ 			}
+ 		}

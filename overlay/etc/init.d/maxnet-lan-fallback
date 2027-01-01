@@ -1,0 +1,42 @@
+#!/bin/sh /etc/rc.common
+# Mesh/AP/bridge mode: give the AP its fallback address when it starts without the main router.
+# MaxNet adds the fallback (lan_failsafe) only after a working address is lost (40-maxnet-role-failsafe),
+# so an AP that never got one at boot could not be reached at all. The DHCP client keeps asking all the
+# time: when the main router shows up, the same hook removes the fallback again. No DHCP server is started.
+START=99
+
+WAIT=${LFB_WAIT:-60}
+LIB=${LFB_LIB:-/usr/lib/maxnet/net_helpers.sh}
+
+upstream_mode() {
+	case "$(uci -q get maxnet_mesh.local.mode)" in mesh_node|ap|bridge) ;; *) return 1 ;; esac
+	[ "$(uci -q get network.lan.proto)" = dhcp ]
+}
+
+lan_has_ip() {
+	ubus -t 3 call network.interface.lan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null | grep -q .
+}
+
+check() {
+	local i=0
+	while [ "$i" -lt "$WAIT" ]; do
+		lan_has_ip && return 0
+		sleep 5; i=$((i + 5))
+	done
+	upstream_mode || return 0
+	lan_has_ip && return 0
+	. "$LIB" || return 0
+	logger -t maxnet-lan-fallback "no address from the main router ${WAIT}s after start: adding the fallback address"
+	ensure_lan_failsafe_iface
+	# the main router may have answered in this very moment
+	sleep 5
+	lan_has_ip && remove_lan_failsafe_iface
+	return 0
+}
+
+boot() {
+	upstream_mode || return 0
+	check </dev/null >/dev/null 2>&1 &
+}
+
+start() { return 0; }

@@ -1,0 +1,61 @@
+#!/bin/sh
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+# MaxNet WebUI backend for the WAN PoE-out (PSE) toggle on the Nokia AAP321NK IDU.
+# Drives the recovered /etc/init.d/poe-wan (gpio27, active low). Replaces the
+# handoff image's LuCI page. Pattern mirrors cgi-bin/tailscale.
+#
+# Actions:
+#   status (default) -> { ok, enabled, state, raw }
+#   set   enabled=0|1 -> apply (uci commit + poe-wan reload), then status
+#
+# Require administrator authentication (same as every other MaxNet CGI).
+. /www/cgi-bin/lib/auth_check.sh 2>/dev/null || . "$(dirname "$0")/lib/auth_check.sh" 2>/dev/null || exit 1
+require_auth
+
+echo "Content-Type: application/json"
+echo "Cache-Control: no-cache, no-store, must-revalidate"
+echo ""
+
+[ "$REQUEST_METHOD" = "POST" ] && POST_DATA=$(read_post_body 65536 2>/dev/null || true)
+
+ACTION=$(echo "$QUERY_STRING" | sed -n 's/^.*action=\([^&]*\).*$/\1/p')
+[ -z "$ACTION" ] && ACTION=$(echo "$POST_DATA" | jq -r '.action // empty' 2>/dev/null)
+[ -z "$ACTION" ] && ACTION="status"
+
+INIT="/etc/init.d/poe-wan"
+
+json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\t/ /g'; }
+
+emit_status() {
+	local en raw state
+	en=$(uci -q get poe.wan.enabled)
+	[ -n "$en" ] || en=0
+	raw=$([ -x "$INIT" ] && "$INIT" status 2>/dev/null | head -1)
+	case "$raw" in
+		*": ON"*)  state="on"  ;;
+		*": OFF"*) state="off" ;;
+		*)         state="unknown" ;;
+	esac
+	printf '{"ok":true,"enabled":%s,"state":"%s","raw":"%s"}\n' \
+		"$([ "$en" = 1 ] && echo true || echo false)" "$state" "$(json_escape "$raw")"
+}
+
+case "$ACTION" in
+	set)
+		EN=$(echo "$QUERY_STRING" | sed -n 's/^.*enabled=\([^&]*\).*$/\1/p')
+		[ -z "$EN" ] && EN=$(echo "$POST_DATA" | jq -r '(.enabled // empty)|tostring' 2>/dev/null)
+		case "$EN" in
+			1|true|on)   VAL=1 ;;
+			0|false|off) VAL=0 ;;
+			*) printf '{"ok":false,"error":"enabled must be 0 or 1"}\n'; exit 0 ;;
+		esac
+		uci set poe.wan.enabled="$VAL"
+		uci commit poe
+		# The applier re-reads the config and drives gpio27.
+		[ -x "$INIT" ] && "$INIT" reload >/dev/null 2>&1
+		emit_status
+		;;
+	status|*)
+		emit_status
+		;;
+esac

@@ -1,0 +1,25 @@
+Subject: [PATCH] arm64: dts: qcom: ipq5018: let the CPU boost to 1200 MHz
+
+Based on the 1296 MHz patch by Stanislaw Pal <kuncy7@gmail.com>
+(kuncy7/openwrt-nss-edma 0974), capped at 1200 MHz (L = 50 of the 24 MHz
+XO) for margin: there is no CPU regulator, so the voltage stays at 1.1 V
+and 1008 MHz is the rated speed. Needs 0973 and 0975.
+
+On the AAP321NK the live device tree is the one in the handoff kit
+(owrt_mem.dtb), so the same node has to be added there.
+---
+--- a/arch/arm64/boot/dts/qcom/ipq5018.dtsi
++++ b/arch/arm64/boot/dts/qcom/ipq5018.dtsi
+@@ -100,6 +100,12 @@
+ 			opp-microvolt = <1100000>;
+ 			clock-latency-ns = <200000>;
+ 		};
++
++		opp-1200000000 {
++			opp-hz = /bits/ 64 <1200000000>;
++			opp-microvolt = <1100000>;
++			clock-latency-ns = <200000>;
++		};
+ 	};
+ 
+ 	firmware {

@@ -1,0 +1,1117 @@
+--- a/files/www/cgi-bin/status
++++ b/files/www/cgi-bin/status
+@@ -5,4 +5,7 @@
+ # Proprietary and confidential. Unauthorized copying or redistribution prohibited.
+ # ==============================================================================
++# AAP321NK port: same inputs and output as upstream v3.7.72, restructured to start ~50
++# programs instead of ~380 (jq alone costs ~30 ms per start on the IPQ5018). Files are read
++# with shell builtins, the rest is collected by two awk and two jq passes.
+ # Require administrator authentication
+ . /www/cgi-bin/lib/auth_check.sh 2>/dev/null || . "$(dirname "$0")/lib/auth_check.sh" 2>/dev/null || exit 1
+@@ -10,16 +13,16 @@
+ 
+ send_response() {
+-    if echo "$HTTP_ACCEPT_ENCODING" | grep -qi "gzip"; then
+-        echo "Content-Type: application/json"
+-        echo "Content-Encoding: gzip"
+-        echo "Cache-Control: no-cache, no-store, must-revalidate"
+-        echo ""
+-        gzip -c -1
+-    else
+-        echo "Content-Type: application/json"
+-        echo "Cache-Control: no-cache, no-store, must-revalidate"
+-        echo ""
+-        cat
+-    fi
++    echo "Content-Type: application/json"
++    case "$HTTP_ACCEPT_ENCODING" in
++        *[gG][zZ][iI][pP]*)
++            echo "Content-Encoding: gzip"
++            echo "Cache-Control: no-cache, no-store, must-revalidate"
++            echo ""
++            gzip -c -1 ;;
++        *)
++            echo "Cache-Control: no-cache, no-store, must-revalidate"
++            echo ""
++            cat ;;
++    esac
+ }
+ 
+@@ -28,5 +31,5 @@
+ CACHE_LOCK="/tmp/maxnet_status_cache.lock"
+ 
+-UPTIME_SEC=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 0)
++IFS='. ' read -r UPTIME_SEC _ < /proc/uptime
+ case "$UPTIME_SEC" in ''|*[!0-9]*) UPTIME_SEC=0 ;; esac
+ 
+@@ -36,9 +39,13 @@
+ esac
+ 
++# First line of a file into RD without starting a program ("" if missing or unreadable)
++rd() { RD=""; [ -r "$1" ] && { IFS= read -r RD < "$1"; } 2>/dev/null; return 0; }
++# Same for a counter: anything that is not a plain number becomes 0
++rdn() { rd "$1"; case "$RD" in ''|*[!0-9]*) RD=0 ;; esac; }
++
+ _serve_if_fresh() {
+     if [ -s "$CACHE_FILE" ]; then
+-        LAST_TIME=$(cat "$CACHE_TIME" 2>/dev/null || echo 0)
+-        case "$LAST_TIME" in ''|*[!0-9]*) LAST_TIME=0 ;; esac
+-        DIFF=$((UPTIME_SEC - LAST_TIME))
++        rdn "$CACHE_TIME"
++        DIFF=$((UPTIME_SEC - RD))
+         if [ "$DIFF" -ge 0 ] && [ "$DIFF" -lt "$_cache_ttl" ]; then
+             send_response < "$CACHE_FILE"
+@@ -73,15 +80,61 @@
+ fi
+ 
+-TMP_CACHE="/tmp/maxnet_status_cache.tmp.$$"
+-WIFI_STATIONS_STAGE="/tmp/wifi_stations.tsv.$$"
+-PEERS_STAGE="/tmp/maxnet_status_mesh_peers.tsv.$$"
+-STAS_STAGE="/tmp/maxnet_status_mesh_stas.tsv.$$"
+-WIRED_STAGE="/tmp/maxnet_status_mesh_wired.tsv.$$"
+-IP6_STAGE="/tmp/maxnet_status_mesh_ip6.tsv.$$"
++S="/tmp/maxnet_status_stage.$$"
++TMP_CACHE="$S.out"
++WIFI_STATIONS_STAGE="$S.wifi"
+ PREV_STAT="/tmp/prev_cpu_stat"
+-trap 'rm -f "$TMP_CACHE" "$WIFI_STATIONS_STAGE" "${WIFI_STATIONS_STAGE}.dedup" "$PEERS_STAGE" "$STAS_STAGE" "$WIRED_STAGE" "$IP6_STAGE" "${PREV_STAT}.tmp.$$"' EXIT INT TERM
++trap 'rm -f "$S".*' EXIT INT TERM
++export PATH=/usr/sbin:/usr/bin:/sbin:/bin
++export HOME=/root
++TAB='	'
+ 
++# --- 1. System: CPU, memory, temperature, firmware, DNS (one awk pass) -----------------
++DAYS=$((UPTIME_SEC / 86400))
++UPTIME_FMT="$(( (UPTIME_SEC % 86400) / 3600 ))h $(( (UPTIME_SEC % 3600) / 60 ))m $(( UPTIME_SEC % 60 ))s"
++[ "$DAYS" -gt 0 ] && UPTIME_FMT="${DAYS}d ${UPTIME_FMT}"
++read -r LOAD_1 LOAD_5 LOAD_15 _ < /proc/loadavg 2>/dev/null || { LOAD_1=0; LOAD_5=0; LOAD_15=0; }
++
++P_WORK=""; P_IDLE=""; P_PCT=""
++[ -f "$PREV_STAT" ] && read -r P_WORK P_IDLE P_PCT _ < "$PREV_STAT" 2>/dev/null
++[ -f "$PREV_STAT" ] && HAVE_PREV=1 || HAVE_PREV=0
++case "$P_WORK" in ''|*[!0-9]*) P_WORK=0 ;; esac
++case "$P_IDLE" in ''|*[!0-9]*) P_IDLE=0 ;; esac
++
++set -- /proc/stat /proc/meminfo
++for f in /sys/class/thermal/thermal_zone*/temp /etc/maxnet_version /tmp/resolv.conf.auto /tmp/resolv.conf.d/resolv.conf.auto; do
++    [ -r "$f" ] && set -- "$@" "$f"
++done
+ {
+-FIRMWARE_VER=$(sed -n 's/^VERSION=//p' /etc/maxnet_version 2>/dev/null | head -n 1 | tr -d '"' | tr -d "'" | tr -d ' \r\n')
++    read -r FIRMWARE_VER; read -r WORK IDLE CPU_PCT
++    read -r MEM_TOTAL MEM_AVAIL MEM_USED MEM_PCT MEM_PHYS_TOTAL MEM_PHYS_AVAIL MEM_FREE MEM_PHYS_CACHED MEM_PHYS_USED MEM_PHYS_PCT SWAP_TOTAL SWAP_USED ZRAM_USED_PCT
++    read -r R_TEMP_C; read -r DNS_IP; read -r DNS_IP6
++} <<EOF_SYS
++$(awk -v have="$HAVE_PREV" -v pw="$P_WORK" -v pi="$P_IDLE" -v pp="$P_PCT" -v load="$LOAD_1" '
++    function pct(u, t) { return t > 0 ? sprintf("%.1f", u * 100 / t) : "0" }
++    function clamp(v) { return v > 100 ? 100 : (v < 0 ? 0 : v) }
++    function mb(k) { return int(k / 1024) }
++    FILENAME == "/proc/stat"    { if ($1 == "cpu") { w = $2+$3+$4+$6+$7+$8; id = $5 } next }
++    FILENAME == "/proc/meminfo" { m[$1] = $2; next }
++    FILENAME ~ /thermal_zone/   { sum += $1 / 1000; cnt++; next }
++    FILENAME ~ /maxnet_version/ { if (!fwn && sub(/^VERSION=/, "")) { gsub(/["\047 \r]/, ""); fw = $0; fwn = 1 } next }
++    /nameserver/ { if ($2 ~ /^[0-9.]+$/) { if (d4 == "") d4 = $2 } else if ($2 ~ /:/ && d6 == "") d6 = $2 }
++    END {
++        print fw
++        c = sprintf("%.1f", clamp(load / 4 * 100))
++        if (have) {
++            t = w - pw + id - pi
++            if (t >= 0 && t < 180 && pp != "") { c = pp; w = pw; id = pi } # window too short: keep the last value
++            else if (t > 0) c = sprintf("%.1f", clamp((w - pw) * 100 / t))
++        }
++        print w, id, c
++        pt = m["MemTotal:"]; pa = m["MemAvailable:"]; mf = m["MemFree:"]; bc = m["Buffers:"] + m["Cached:"]
++        st = m["SwapTotal:"]; sf = m["SwapFree:"]
++        pu = pa > 0 ? pt - pa : pt - mf - bc; if (pu < 0) pu = 0
++        su = st - sf
++        print mb(pt+st), mb(pa+sf), mb(pu+su), pct(pu+su, pt+st), mb(pt), mb(pa), mb(mf), mb(bc), mb(pu), pct(pu, pt), mb(st), mb(su), pct(su, st)
++        print (cnt > 0 ? sprintf("%.1f", sum / cnt) : "0")
++        print d4; print d6
++    }' "$@" 2>/dev/null)
++EOF_SYS
+ case "$FIRMWARE_VER" in
+     v[0-9]*|[0-9]*) ;;
+@@ -89,123 +142,18 @@
+ esac
+ [ -n "$FIRMWARE_VER" ] || FIRMWARE_VER="unknown"
++[ -n "$WORK" ] && [ -n "$IDLE" ] && printf '%s %s %s\n' "$WORK" "$IDLE" "$CPU_PCT" > "$S.stat" && mv -f "$S.stat" "$PREV_STAT" 2>/dev/null
+ 
+-# 2. Router System & CPU (reuse UPTIME_SEC from above)
+-DAYS=$((UPTIME_SEC / 86400))
+-HOURS=$(( (UPTIME_SEC % 86400) / 3600 ))
+-MINS=$(( (UPTIME_SEC % 3600) / 60 )); SECS=$(( UPTIME_SEC % 60 ))
+-UPTIME_FMT="${HOURS}h ${MINS}m ${SECS}s"
+-[ "$DAYS" -gt 0 ] && UPTIME_FMT="${DAYS}d ${UPTIME_FMT}"
+-
+-read -r LOAD_1 LOAD_5 LOAD_15 _ < /proc/loadavg 2>/dev/null || { LOAD_1=0; LOAD_5=0; LOAD_15=0; }
+-
+-# Real-time precise CPU % with 1 decimal place using /proc/stat delta (0 CPU overhead)
+-read -r WORK IDLE <<EOF_CPU
+-$(awk '/^cpu / {print $2+$3+$4+$6+$7+$8, $5; exit}' /proc/stat 2>/dev/null)
+-EOF_CPU
+-CPU_PCT=$(awk -v l="$LOAD_1" 'BEGIN {pct = (l / 4) * 100; if (pct > 100) pct = 100; if (pct < 0) pct = 0; printf "%.1f", pct}')
+-
+-if [ -n "$WORK" ] && [ -n "$IDLE" ]; then
+-    if [ -f "$PREV_STAT" ]; then
+-        read -r P_WORK P_IDLE _ < "$PREV_STAT" 2>/dev/null
+-        case "$P_WORK" in ''|*[!0-9]*) P_WORK=0 ;; esac
+-        case "$P_IDLE" in ''|*[!0-9]*) P_IDLE=0 ;; esac
+-        D_WORK=$((WORK - P_WORK))
+-        D_IDLE=$((IDLE - P_IDLE))
+-        TOTAL=$((D_WORK + D_IDLE))
+-        if [ "$TOTAL" -gt 0 ]; then
+-            CPU_PCT=$(awk -v w="$D_WORK" -v t="$TOTAL" 'BEGIN {val = (w*100)/t; if (val>100) val=100; if (val<0) val=0; printf "%.1f", val}')
+-        fi
+-    fi
+-    printf '%s %s\n' "$WORK" "$IDLE" > "${PREV_STAT}.tmp.$$" 2>/dev/null && mv -f "${PREV_STAT}.tmp.$$" "$PREV_STAT" 2>/dev/null || rm -f "${PREV_STAT}.tmp.$$"
+-fi
+-
+-# Merge Physical RAM + ZRAM Swap for Complete System Memory Pool (single awk pass)
+-read -r MEM_PHYS_TOTAL MEM_FREE MEM_BUFFERS MEM_CACHED MEM_PHYS_AVAIL SWAP_TOTAL SWAP_FREE <<EOF_MEM
+-$(awk '
+-    /^MemTotal:/     {mt=$2}
+-    /^MemFree:/      {mf=$2}
+-    /^Buffers:/      {mb=$2}
+-    /^Cached:/       {mc=$2}
+-    /^MemAvailable:/ {ma=$2}
+-    /^SwapTotal:/    {st=$2}
+-    /^SwapFree:/     {sf=$2}
+-    END {print mt+0, mf+0, mb+0, mc+0, ma+0, st+0, sf+0}
+-' /proc/meminfo 2>/dev/null)
+-EOF_MEM
+-MEM_PHYS_TOTAL=${MEM_PHYS_TOTAL:-0}; MEM_FREE=${MEM_FREE:-0}; MEM_BUFFERS=${MEM_BUFFERS:-0}
+-MEM_CACHED=${MEM_CACHED:-0}; MEM_PHYS_AVAIL=${MEM_PHYS_AVAIL:-0}
+-SWAP_TOTAL=${SWAP_TOTAL:-0}; SWAP_FREE=${SWAP_FREE:-0}
+-
+-if [ "$MEM_PHYS_AVAIL" -gt 0 ] 2>/dev/null; then
+-    MEM_PHYS_USED=$((MEM_PHYS_TOTAL - MEM_PHYS_AVAIL))
+-else
+-    MEM_PHYS_USED=$((MEM_PHYS_TOTAL - MEM_FREE - MEM_BUFFERS - MEM_CACHED))
+-fi
+-[ "$MEM_PHYS_USED" -lt 0 ] && MEM_PHYS_USED=0
+-SWAP_USED=$((SWAP_TOTAL - SWAP_FREE))
+-
+-MEM_TOTAL=$((MEM_PHYS_TOTAL + SWAP_TOTAL))
+-MEM_AVAIL=$((MEM_PHYS_AVAIL + SWAP_FREE))
+-MEM_USED=$((MEM_PHYS_USED + SWAP_USED))
+-
+-MEM_PCT=0
+-[ "$MEM_TOTAL" -gt 0 ] && MEM_PCT=$(awk -v u="$MEM_USED" -v t="$MEM_TOTAL" 'BEGIN {printf "%.1f", (u*100)/t}')
+-
+-MEM_PHYS_PCT=0
+-[ "$MEM_PHYS_TOTAL" -gt 0 ] && MEM_PHYS_PCT=$(awk -v u="$MEM_PHYS_USED" -v t="$MEM_PHYS_TOTAL" 'BEGIN {printf "%.1f", (u*100)/t}')
+-
+-# Single-pass average of all thermal zones across the board
+-R_TEMP_C=$(awk '{sum+=($1/1000); cnt++} END {if (cnt>0) printf "%.1f", sum/cnt; else print "0"}' /sys/class/thermal/thermal_zone*/temp 2>/dev/null)
+-[ -z "$R_TEMP_C" ] && R_TEMP_C=0
+-
+-read -r OVERLAY_TOTAL OVERLAY_USED OVERLAY_FREE OVERLAY_PCT <<EOF_OV
+-$(df -Pm /overlay 2>/dev/null | awk 'NR>1 {gsub(/%/,"",$5); line=$2" "$3" "$4" "$5} END {if (line!="") print line; else print "0 0 0 0"}')
++OVERLAY_TOTAL=0; OVERLAY_FREE=0; OVERLAY_PCT=0
++{ read -r _; read -r _ OVERLAY_TOTAL _ OVERLAY_FREE OVERLAY_PCT _; } <<EOF_OV
++$(df -P -m /overlay 2>/dev/null)
+ EOF_OV
++OVERLAY_PCT="${OVERLAY_PCT%\%}"
+ case "$OVERLAY_TOTAL" in ''|*[!0-9]*) OVERLAY_TOTAL=0 ;; esac
+-case "$OVERLAY_USED" in ''|*[!0-9]*) OVERLAY_USED=0 ;; esac
+ case "$OVERLAY_FREE" in ''|*[!0-9]*) OVERLAY_FREE=0 ;; esac
+ case "$OVERLAY_PCT" in ''|*[!0-9]*) OVERLAY_PCT=0 ;; esac
+ 
++# --- 2. Identity and addresses (one awk pass over routes + addresses) -------------------
+ . /usr/lib/maxnet/net_helpers.sh 2>/dev/null || true
+ 
+-LAN_IP=$(get_runtime_lan_ip 2>/dev/null)
+-[ -z "$LAN_IP" ] && LAN_IP=$(ip -4 a show dev br-lan 2>/dev/null | awk '/inet / {print $2; exit}' | cut -d/ -f1)
+-[ -z "$LAN_IP" ] && LAN_IP=$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d/ -f1)
+-[ -z "$LAN_IP" ] && LAN_IP="10.0.0.1"
+-LAN_IP=$(printf '%s' "$LAN_IP" | awk '{print $1}' | cut -d/ -f1)
+-LAN_NETMASK=$(uci -q get network.lan.netmask 2>/dev/null | head -n 1)
+-[ -n "$LAN_NETMASK" ] || LAN_NETMASK="255.255.255.0"
+-ROUTER_HOST=$(uci -q get system.@system[0].hostname 2>/dev/null || cat /proc/sys/kernel/hostname 2>/dev/null || echo "MAXNET")
+-[ -n "$ROUTER_HOST" ] || ROUTER_HOST="MAXNET"
+-PUBLIC_IPV6=$(get_runtime_public_ipv6 2>/dev/null || true)
+-LAN_IP6=$(ip -6 addr show dev br-lan scope global 2>/dev/null | awk '/inet6 / {sub(/\/.*/, "", $2); print $2; exit}')
+-ROUTER_IP6="${PUBLIC_IPV6:-$LAN_IP6}"
+-BR_PORT_MAP=$(get_bridge_port_map br-lan 2>/dev/null || echo "")
+-ROUTER_MAC=$(cat /sys/class/net/br-lan/address 2>/dev/null | tr '[:upper:]' '[:lower:]')
+-[ -z "$ROUTER_MAC" ] && ROUTER_MAC="00:00:00:00:00:00"
+-LAN_PFX=$(ip -4 -o addr show 2>/dev/null | awk -v ip="$LAN_IP" '$4 ~ ("^" ip "/") {split($4,a,"/"); print a[2]; exit}')
+-[ -n "$LAN_PFX" ] && type prefix_to_mask >/dev/null 2>&1 && LAN_NETMASK=$(prefix_to_mask "$LAN_PFX")
+-ROUTER_MODEL=$(cat /tmp/sysinfo/model 2>/dev/null || cat /proc/device-tree/model 2>/dev/null | tr -d '\0')
+-[ -z "$ROUTER_MODEL" ] && ROUTER_MODEL="MAXNET AX6000 Gateway"
+-SOC_CODE=$(type get_maxnet_soc_code >/dev/null 2>&1 && get_maxnet_soc_code || echo "X")
+-BASE_MAC=$(type get_maxnet_permanent_mac >/dev/null 2>&1 && get_maxnet_permanent_mac || echo "")
+-MAC4=$(type get_maxnet_mac4 >/dev/null 2>&1 && get_maxnet_mac4 || echo "")
+-
+-DEFAULT_ROUTE=$(ip route show default 2>/dev/null | awk 'NR == 1 {print; exit}')
+-DEFAULT_WAN_DEV=$(printf '%s\n' "$DEFAULT_ROUTE" | awk '{for (i=1;i<=NF;i++) if ($i=="dev") {print $(i+1); exit}}')
+-DEFAULT_WAN_IF=$(ubus -t 2 call network.interface dump 2>/dev/null | jq -r --arg dev "$DEFAULT_WAN_DEV" '.interface[]? | select(.l3_device == $dev or .device == $dev) | .interface // empty' 2>/dev/null | head -n 1)
+-[ -z "$DEFAULT_WAN_DEV" ] && DEFAULT_WAN_DEV=""
+-
+-if [ -n "$DEFAULT_WAN_DEV" ]; then
+-    WAN_IP=$(ip -4 a show dev "$DEFAULT_WAN_DEV" 2>/dev/null | awk '/inet / {print $2}' | awk -F'/' '{print $1}')
+-else
+-    WAN_IP=$(ip -4 a show dev wan 2>/dev/null | awk '/inet / {print $2}' | awk -F'/' '{print $1}')
+-    if [ -z "$WAN_IP" ]; then
+-        _STA_IF=$(iw dev 2>/dev/null | awk '/^[ \t]*Interface /{i=$2} /type managed/{print i; exit}')
+-        [ -n "$_STA_IF" ] && WAN_IP=$(ip -4 a show dev "$_STA_IF" 2>/dev/null | awk '/inet / {print $2}' | awk -F'/' '{print $1}')
+-    fi
+-    [ -z "$WAN_IP" ] && WAN_IP=""
+-fi
+-
+ OP_MODE=$(uci -q get maxnet_mesh.local.mode 2>/dev/null || echo "router")
+ case "$OP_MODE" in
+@@ -214,117 +162,182 @@
+     *) OP_MODE="router" ;;
+ esac
+-MESH_LOCAL_JSON=$(curl -sS --max-time 1 "http://127.0.0.1:7682/mesh/local/status" 2>/dev/null || echo '{}')
+-printf '%s' "$MESH_LOCAL_JSON" | jq -e 'type == "object"' >/dev/null 2>&1 || MESH_LOCAL_JSON='{}'
+-
+-GW_IP=$(printf '%s\n' "$DEFAULT_ROUTE" | awk '{for (i=1;i<=NF;i++) if ($i=="via") {print $(i+1); exit}}')
+-[ -z "$GW_IP" ] && GW_IP=""
++LAN_IP=""
++[ "$OP_MODE" = "repeater" ] && LAN_IP=$(get_runtime_lan_ip 2>/dev/null)
+ 
+-UPLINK_MODE=disconnected
+-UPLINK_SPEED=0
+-UPLINK_CONNECTED=false
+-if [ "$OP_MODE" = "mesh_node" ] || [ "$OP_MODE" = "ap" ] || [ "$OP_MODE" = "bridge" ]; then
+-    [ "$OP_MODE" = "mesh_node" ] && UPLINK_MODE="mesh_bridge" || { [ "$OP_MODE" = "bridge" ] && UPLINK_MODE="bridge" || UPLINK_MODE="ap_bridge"; }
+-    UPLINK_CONNECTED=true
+-    CTRL_IP_MESH=$(printf '%s' "$MESH_LOCAL_JSON" | jq -r '.controller_ip // empty' 2>/dev/null)
+-    [ -n "$CTRL_IP_MESH" ] && GW_IP="$CTRL_IP_MESH"
+-    [ -n "$GW_IP" ] && WAN_IP="$GW_IP"
+-    DEFAULT_WAN_DEV="br-lan"
+-    DEFAULT_WAN_IF="ap_bridge"
+-    for p in wan lan1 lan2 lan3 lan4; do
+-        ps=$(cat "/sys/class/net/$p/speed" 2>/dev/null || echo 0)
+-        case "$ps" in ''|-1|*[!0-9]*) ps=0 ;; esac
+-        if [ "$ps" -gt "$UPLINK_SPEED" ] 2>/dev/null; then UPLINK_SPEED="$ps"; fi
+-    done
+-elif [ -n "$DEFAULT_WAN_DEV" ]; then
+-    UPLINK_CONNECTED=true
+-    case "$DEFAULT_WAN_IF:$DEFAULT_WAN_DEV" in
+-        wwan:*|*:phy*-sta*|*:wlan*|*:phy*) UPLINK_MODE=repeater ;;
+-        *usb*:*|*:usb*) UPLINK_MODE=usb_tether ;;
+-        pppoe*:*|*:ppp*) UPLINK_MODE=pppoe ;;
+-        *) UPLINK_MODE=standard ;;
+-    esac
+-    UPLINK_SPEED=$(cat "/sys/class/net/$DEFAULT_WAN_DEV/speed" 2>/dev/null)
+-    case "$UPLINK_SPEED" in ''|-1|*[!0-9]*) UPLINK_SPEED=0 ;; esac
+-    if [ "$UPLINK_SPEED" -eq 0 ] && command -v iwinfo >/dev/null 2>&1; then
+-        WIFI_RATE=$(iwinfo "$DEFAULT_WAN_DEV" info 2>/dev/null | awk '/Bit Rate:/ {print $3; exit}')
+-        case "$WIFI_RATE" in *[!0-9.]*|'') WIFI_RATE=0 ;; esac
+-        UPLINK_SPEED=$(awk -v rate="$WIFI_RATE" 'BEGIN {if (rate > 0) printf "%d", rate; else print 0}')
+-    fi
+-fi
+-UPLINK_JSON=$(jq -cn --arg device "$DEFAULT_WAN_DEV" --arg interface "$DEFAULT_WAN_IF" --arg mode "$UPLINK_MODE" \
+-    --arg gateway "$GW_IP" --argjson speed "$UPLINK_SPEED" --argjson connected "$UPLINK_CONNECTED" \
+-    '{device:$device,interface:$interface,mode:$mode,speed_mbps:$speed,connected:$connected,gateway:$gateway}')
+-
+-DNS_IP=$(awk '/nameserver/ {print $2}' /tmp/resolv.conf.auto 2>/dev/null | grep -E '^[0-9.]+$' | head -n 1)
+-[ -z "$DNS_IP" ] && DNS_IP=$(awk '/nameserver/ {print $2}' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null | grep -E '^[0-9.]+$' | head -n 1)
+-[ -z "$DNS_IP" ] && DNS_IP=""
+-GW_IP6=$(ip -6 route show default 2>/dev/null | awk 'NR==1 {for (i=1;i<=NF;i++) if ($i=="via") {print $(i+1); exit}}')
+-DNS_IP6=$(awk '/nameserver/ {print $2}' /tmp/resolv.conf.auto /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null | grep ':' | head -n 1)
++NETS=""
++for f in /sys/class/net/*; do NETS="$NETS ${f##*/}"; done
++{
++    read -r DEFAULT_WAN_DEV; read -r GW_IP; read -r GW_IP6
++    read -r LAN_IP; read -r LAN_MASK; read -r LAN_IP6; read -r PUBLIC_IPV6; read -r WAN_IP
++} <<EOF_NET
++$({ ip route show default; echo "=6"; ip -6 route show default; echo "=A"; ip -o addr show; } 2>/dev/null | awk -v want="$LAN_IP" -v nets="$NETS" '
++    function field(k,   i) { for (i = 1; i < NF; i++) if ($i == k) return $(i+1); return "" }
++    function mask(p,   m) {
++        if (p + 0 < 8 || p + 0 > 30) p = 24
++        m = 4294967296 - 2 ^ (32 - p)
++        return sprintf("%d.%d.%d.%d", int(m / 16777216) % 256, int(m / 65536) % 256, int(m / 256) % 256, m % 256)
++    }
++    /^=/ { s = $1; n = 0; next }
++    s == ""   { if (++n == 1) { dev4 = field("dev"); gw4 = field("via") } next }
++    s == "=6" { if (++n == 1) { dev6 = field("dev"); gw6 = field("via") } next }
++    $3 == "inet" {
++        split($4, a, "/")
++        if (!($2 in v4)) v4[$2] = a[1]
++        if ($2 == "br-lan" && lan == "" && a[1] != "10.0.0.254") lan = a[1]
++        if (!(a[1] in pfx) && a[2] != "") pfx[a[1]] = a[2]
++        next
++    }
++    $3 == "inet6" && / scope global/ {
++        split($4, a, "/")
++        if ($2 == "br-lan" && lan6 == "") lan6 = a[1]
++        if (a[1] ~ /^[23][0-9a-f:]/) {
++            if (!($2 in any6)) any6[$2] = a[1]
++            if (!/ deprecated/ && !($2 in good6)) good6[$2] = a[1]
++        }
++    }
++    END {
++        print dev4; print gw4; print gw6
++        if (want != "") lan = want
++        if (lan == "") lan = v4["br-lan"]
++        print lan; print ((lan in pfx) ? mask(pfx[lan]) : "")
++        print lan6
++        k = split((dev4 != "" ? dev4 : dev6) " br-lan " nets, o, " ")
++        for (i = 1; i <= k && pub == ""; i++) {
++            if (o[i] ~ /^(lo$|tailscale|tun|tap|sit)/) continue
++            pub = (o[i] in good6) ? good6[o[i]] : any6[o[i]]
++        }
++        print pub
++        print (dev4 != "" ? v4[dev4] : v4["wan"])
++    }')
++EOF_NET
++if [ -z "$LAN_IP" ]; then
++    LAN_IP=$(uci -q get network.lan.ipaddr 2>/dev/null)
++    LAN_IP="${LAN_IP%% *}"; LAN_IP="${LAN_IP%%/*}"
++fi
++[ -n "$LAN_IP" ] || LAN_IP="10.0.0.1"
++LAN_NETMASK="$LAN_MASK"
++[ -n "$LAN_NETMASK" ] || LAN_NETMASK=$(uci -q get network.lan.netmask 2>/dev/null | head -n 1)
++[ -n "$LAN_NETMASK" ] || LAN_NETMASK="255.255.255.0"
+ LAN_CIDR=$(get_runtime_lan_cidr "$LAN_NETMASK" "$LAN_IP" 2>/dev/null || echo "${LAN_IP}/24")
+-
+-# Port Link Speeds
+-WAN_REMAP_DEV=""
+-_wl_dev=$(uci -q get network.wan_lan.device 2>/dev/null || true)
+-if [ "$_wl_dev" = "lan1" ] && [ -d /sys/class/net/lan1 ] && [ ! -d /sys/class/net/lan1/brport ]; then
+-    WAN_REMAP_DEV="lan1"
+-elif [ "$_wl_dev" = "lan4" ] && [ -d /sys/class/net/lan4 ] && [ ! -d /sys/class/net/lan4/brport ]; then
+-    WAN_REMAP_DEV="lan4"
++if [ -z "$DEFAULT_WAN_DEV" ] && [ -z "$WAN_IP" ]; then
++    _STA_IF=$(iw dev 2>/dev/null | awk '/^[ \t]*Interface /{i=$2} /type managed/{print i; exit}')
++    [ -n "$_STA_IF" ] && WAN_IP=$(ip -4 -o addr show dev "$_STA_IF" 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4; exit}')
+ fi
+-PORTS_TSV=""
+-for p in lan1 lan2 lan3 lan4 wan; do
+-    s=$(cat /sys/class/net/$p/speed 2>/dev/null || echo 0)
+-    case "$s" in ''|-1|*[!0-9]*) s=0 ;; esac
+-    c=$(cat /sys/class/net/$p/carrier 2>/dev/null || echo 0)
+-    st="down"
+-    if [ "$c" = "1" ] || [ "$s" -gt 0 ] 2>/dev/null; then
+-        st="up"
+-    fi
+-    d=$(cat /sys/class/net/$p/duplex 2>/dev/null | tr -cd 'a-zA-Z0-9_-')
+-    if [ "$p" = "wan" ] && [ "$st" = "down" ]; then
+-        if [ -n "$WAN_REMAP_DEV" ]; then
+-            _rc=$(cat "/sys/class/net/$WAN_REMAP_DEV/carrier" 2>/dev/null || echo 0)
+-            _rs=$(cat "/sys/class/net/$WAN_REMAP_DEV/speed" 2>/dev/null || echo 0)
+-            case "$_rs" in ''|-1|*[!0-9]*) _rs=0 ;; esac
+-            if [ "$_rc" = "1" ] || [ "$_rs" -gt 0 ] 2>/dev/null; then
+-                st="up"
+-                s="$_rs"
+-                d=$(cat "/sys/class/net/$WAN_REMAP_DEV/duplex" 2>/dev/null | tr -cd 'a-zA-Z0-9_-')
+-            fi
+-        fi
+-        if [ "$st" = "down" ] && [ -d /sys/class/net/pppoe-wan ]; then
+-            st="up"
+-        fi
+-        if [ "$st" = "down" ] && command -v ubus >/dev/null 2>&1; then
+-            _wan_up=$(ubus -t 2 call network.interface.wan status 2>/dev/null | jq -r '.up // false' 2>/dev/null || echo "false")
+-            [ "$_wan_up" = "true" ] && st="up"
+-        fi
+-    fi
+-    [ -n "$d" ] || d="none"
+-    PORTS_TSV="${PORTS_TSV}${p}	${s}	${d}	${st}
+-"
+-done
+-PORTS_JSON=$(printf '%s' "$PORTS_TSV" | jq -Rsc 'split("\n") | map(select(length>0) | split("\t") | {id:.[0], speed:((.[1]|tonumber?)//0), duplex:.[2], status:.[3]})' 2>/dev/null || echo '[]')
+-
+-# Active WAN Traffic & Speed (default uplink or usb0)
+-WAN_STAT_DEV="${DEFAULT_WAN_DEV:-usb0}"
+-[ -d "/sys/class/net/$WAN_STAT_DEV" ] || WAN_STAT_DEV="usb0"
+-USB_RX_B=$(cat "/sys/class/net/${WAN_STAT_DEV}/statistics/rx_bytes" 2>/dev/null || echo 0)
+-USB_TX_B=$(cat "/sys/class/net/${WAN_STAT_DEV}/statistics/tx_bytes" 2>/dev/null || echo 0)
+-USB_RX_P=$(cat "/sys/class/net/${WAN_STAT_DEV}/statistics/rx_packets" 2>/dev/null || echo 0)
+-USB_TX_P=$(cat "/sys/class/net/${WAN_STAT_DEV}/statistics/tx_packets" 2>/dev/null || echo 0)
+-USB_RX_E=$(cat "/sys/class/net/${WAN_STAT_DEV}/statistics/rx_errors" 2>/dev/null || echo 0)
+-USB_TX_E=$(cat "/sys/class/net/${WAN_STAT_DEV}/statistics/tx_errors" 2>/dev/null || echo 0)
+-USB_RX_MB=$(awk -v b="$USB_RX_B" 'BEGIN {printf "%.2f", b/1048576}')
+-USB_TX_MB=$(awk -v b="$USB_TX_B" 'BEGIN {printf "%.2f", b/1048576}')
++ROUTER_IP6="${PUBLIC_IPV6:-$LAN_IP6}"
+ 
+-# Connected LAN & Wi-Fi Clients (1-pass high-speed awk + persistent traffic accounting)
+-export PATH=/usr/sbin:/usr/bin:/sbin:/bin
++ROUTER_HOST=$(uci -q get system.@system[0].hostname 2>/dev/null)
++[ -n "$ROUTER_HOST" ] || { rd /proc/sys/kernel/hostname; ROUTER_HOST="$RD"; }
++[ -n "$ROUTER_HOST" ] || ROUTER_HOST="MAXNET"
+ 
+-# Gather active Wi-Fi stations cleanly with atomic swap to prevent concurrent truncation races
+-WIFI_STATIONS_TMP="/tmp/wifi_stations.tsv"
+-: > "$WIFI_STATIONS_STAGE"
+-for hapd in $(ubus -t 1 list 2>/dev/null | grep '^hostapd\.'); do
+-  ubus -t 1 call "$hapd" get_clients 2>/dev/null | jq -r '.clients | to_entries[] | "\(.key) hostapd \(.value.signal // -55) dBm \(((.value.tx.bitrate // 144000) / 1000) | floor).0 MBit/s"' 2>/dev/null >> "$WIFI_STATIONS_STAGE"
++BR_PORT_MAP=""
++for p in /sys/class/net/br-lan/brif/*; do
++    rd "$p/port_no"
++    case "$RD" in 0x*) ;; *) continue ;; esac
++    f="${p##*/}"
++    case "$f" in
++        lan[0-9]*) f="LAN_${f#lan}:0" ;;
++        wan*) f="WAN_Port:0" ;;
++        phy*|wlan*|ath*|wl*) f="WiFi:1" ;;
++        *) f="$f:0" ;;
++    esac
++    BR_PORT_MAP="${BR_PORT_MAP}${BR_PORT_MAP:+ }$((RD))=$f"
+ done
++rd /sys/class/net/br-lan/address; ROUTER_MAC="${RD:-00:00:00:00:00:00}" # sysfs prints lower case
++rd /tmp/sysinfo/model; ROUTER_MODEL="$RD"
++[ -n "$ROUTER_MODEL" ] || ROUTER_MODEL=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)
++[ -n "$ROUTER_MODEL" ] || ROUTER_MODEL="MAXNET AX6000 Gateway"
++
++# SoC code and factory MAC never change while the system is up
++SOC_CODE=""; BASE_MAC=""; MAC4=""
++IDENT="/tmp/.maxnet_status_ident"
++[ -s "$IDENT" ] && read -r SOC_CODE BASE_MAC MAC4 _ < "$IDENT"
++if [ -z "$MAC4" ]; then
++    SOC_CODE=$(get_maxnet_soc_code 2>/dev/null || echo "X")
++    BASE_MAC=$(get_maxnet_permanent_mac 2>/dev/null)
++    MAC4=$(get_maxnet_mac4 2>/dev/null)
++    [ -n "$BASE_MAC" ] && [ -n "$MAC4" ] && printf '%s %s %s\n' "$SOC_CODE" "$BASE_MAC" "$MAC4" > "$S.id" && mv -f "$S.id" "$IDENT"
++fi
++
++# --- 3. ubus / mesh / Wi-Fi stations (one jq pass) ---------------------------------------
++ubus -t 2 call network.interface dump > "$S.dump" 2>/dev/null
++curl -sS --max-time 1 "http://127.0.0.1:7682/mesh/local/status" > "$S.mesh" 2>/dev/null
++{
++    printf '['; sep=""
++    for hapd in $(ubus -t 1 list 'hostapd.*' 2>/dev/null); do
++        printf '%s' "$sep"; ubus -t 1 call "$hapd" get_clients 2>/dev/null || printf 'null'
++        sep=","
++    done
++    printf ']'
++} > "$S.hapd"
++PEERS_SRC=/tmp/maxnet_mesh_peers_cache.json
++fetch_peers() {
++    PEERS_SRC="$S.peersrc"
++    curl -sS --max-time 1 "http://127.0.0.1:7682/mesh/local/mesh_list" > "$PEERS_SRC" 2>/dev/null
++}
++[ -s "$PEERS_SRC" ] || fetch_peers
++TOPO_ETC=/dev/null; TOPO_TMP=/dev/null
++[ -s /etc/topology_layers.json ] && TOPO_ETC=/etc/topology_layers.json
++[ -s /tmp/topology_tree.json ] && TOPO_TMP=/tmp/topology_tree.json
++
++collect() {
++    jq -rn --arg dev "$DEFAULT_WAN_DEV" --rawfile dump "$S.dump" --rawfile mesh "$S.mesh" --rawfile hapd "$S.hapd" \
++        --rawfile peers "$PEERS_SRC" --rawfile tetc "$TOPO_ETC" --rawfile ttmp "$TOPO_TMP" '
++      def js($r): try ($r | fromjson) catch null;
++      def obj($r): js($r) | if type == "object" then . else {} end;
++      def line: tostring | split("\n") | join(" ");
++      (obj($dump) | [.interface[]?]) as $ifs |
++      ([$ifs[] | select(.interface == "wwan")][0] // {}) as $ww |
++      obj($mesh) as $m | obj($peers) as $p | obj($tetc) as $te | obj($ttmp) as $tt |
++      "V", ([$ifs[] | select(.l3_device == $dev or .device == $dev) | .interface // empty][0] // "" | line),
++      ([$ifs[] | select(.interface == "wan")][0].up // false | line),
++      ($ww.up // false | line), ($ww.l3_device // $ww.device // "" | line), ($ww["ipv4-address"][0].address // "" | line), ($ww.route[0].nexthop // "" | line),
++      ($m.controller_id // "" | line | ascii_downcase), ($m.controller_ip // "" | line), ($m.controller_name // "" | line),
++      (if ($p.devices | type) == "array" then 1 else 0 end),
++      (if ($te.tree.discovery_mode? // $te.discovery_mode // "") == "manual" then "etc" elif $tt.tree then "tmp" else "none" end),
++      ((js($hapd) // [])[]? | .clients? // {} | to_entries[] | "H\t\(.key) hostapd \(.value.signal // -55) dBm \(((.value.tx.bitrate // 144000) / 1000) | floor).0 MBit/s"),
++      (if ($p.devices | type) == "array" then $p.devices else [] end | .[]? |
++      (if (.device_id // "") != "" then
++        (.telemetry.lan_ip // .ip // "") as $ip |
++        (.telemetry.hostname // .hostname // "MAXNET-NODE") as $nm |
++        (if .online == true then "1" else "0" end) as $on |
++        (.mode // "mesh_node") as $md |
++        ([(.device_id | ascii_downcase), ((.sta_macs // .telemetry.sta_macs // [])[]? | ascii_downcase)] | unique[] | ["P", ., $ip, $nm, $on, $md] | @tsv)
++      else empty end),
++      (if .online == true then
++        . as $ap |
++        ($ap.device_id | ascii_downcase) as $apid |
++        ($ap.telemetry.hostname // $ap.hostname // "MAXNET-NODE") as $apname |
++        ($ap.telemetry.lan_ip // $ap.ip // "") as $apip |
++        ($ap.mode // "mesh_node") as $apmode |
++        (
++          ($ap.telemetry.wifi_stations[]? | ["S", (.mac // "" | ascii_downcase), $apid, $apname, $apip, $apmode, (.band // "5 GHz"), ((.signal_dbm // -65)|tostring), (.tx_bitrate // ""), (.rx_bitrate // ""), ((.tx_bytes // 0)|tostring), ((.rx_bytes // 0)|tostring), (.ssid // ""), ((.connected_sec // 0)|tostring)] | @tsv),
++          ($ap.telemetry.local_topology.ports[]? | select(.is_uplink != true) | .label as $plabel | .name as $pname | (.speed_mbps // 0) as $pspd | .clients[]? | ["W", (.mac // "" | ascii_downcase), $apid, $apname, $apip, $apmode, ($plabel // "LAN"), ($pname // "lan"), (($pspd // 0)|tostring)] | @tsv),
++          (($ap.telemetry.ip6_neighbors // {}) | to_entries[]? | (.key | ascii_downcase) as $km | .value[]? | ["6", $km, .] | @tsv)
++        )
++      else empty end))' > "$S.col" 2>/dev/null
++}
++parse_collect() {
++    { read -r _; read -r DEFAULT_WAN_IF; read -r WAN_IF_UP; read -r WWAN_UP; read -r WWAN_DEV; read -r WWAN_IP; read -r WWAN_GW
++      read -r CTRL_ID; read -r CTRL_IP; IFS= read -r CTRL_NAME; read -r PEERS_OK; read -r TOPO_SRC; } < "$S.col"
++}
++collect; parse_collect
++if [ "$PEERS_OK" != 1 ] && [ "$PEERS_SRC" != "$S.peersrc" ]; then
++    fetch_peers; collect; parse_collect
++fi
++
++_ctl=0
++case "$OP_MODE" in router|wisp) ;; *) [ -n "$CTRL_ID" ] && [ -n "$CTRL_IP" ] && _ctl=1 ;; esac
++: > "$S.peers"; : > "$S.stas"; : > "$S.wired"; : > "$S.ip6"; : > "$WIFI_STATIONS_STAGE"
++awk -F'\t' -v s="$S" -v wifi="$WIFI_STATIONS_STAGE" '
++    NR <= 12 { next }
++    { l = substr($0, 3) }
++    $1 == "H" { split(l, a, " "); if (!seen[tolower(a[1])]++) print l > wifi }
++    $1 == "P" { print l > (s ".peers") }
++    $1 == "S" { print l > (s ".stas") }
++    $1 == "W" { print l > (s ".wired") }
++    $1 == "6" { print l > (s ".ip6") }' "$S.col"
++[ "$_ctl" = 1 ] && printf '%s\t%s\t%s\t1\trouter\n' "$CTRL_ID" "$CTRL_IP" "${CTRL_NAME:-MAXNET}" >> "$S.peers"
++for f in peers stas wired ip6; do mv -f "$S.$f" "/tmp/maxnet_status_mesh_$f.tsv" 2>/dev/null; done
++
+ if [ ! -s "$WIFI_STATIONS_STAGE" ]; then
+ for wdev in $(ls /sys/class/net 2>/dev/null | grep -E '^phy[0-9]-ap|^wlan|^ath'); do
+@@ -349,188 +362,122 @@
+ done
+ fi
+-if [ ! -s "$WIFI_STATIONS_STAGE" ] && command -v iwinfo >/dev/null 2>&1; then
++if [ ! -s "$WIFI_STATIONS_STAGE" ] && ! command -v iw >/dev/null 2>&1 && command -v iwinfo >/dev/null 2>&1; then
+   for ifc in $(iwinfo 2>/dev/null | grep -o '^[a-zA-Z0-9_-]*'); do
+     iwinfo "$ifc" assoclist 2>/dev/null | awk -v iface="$ifc" '/[0-9a-f:]{17}/ {print tolower($1), iface, $2" "$3, "144.0 MBit/s"}' >> "$WIFI_STATIONS_STAGE"
+   done
+ fi
+-if [ -s "$WIFI_STATIONS_STAGE" ]; then
+-  awk '!seen[tolower($1)]++' "$WIFI_STATIONS_STAGE" > "${WIFI_STATIONS_STAGE}.dedup" && mv -f "${WIFI_STATIONS_STAGE}.dedup" "$WIFI_STATIONS_TMP"
+-  rm -f "$WIFI_STATIONS_STAGE"
+-else
+-  mv -f "$WIFI_STATIONS_STAGE" "$WIFI_STATIONS_TMP"
++if [ -s "$WIFI_STATIONS_STAGE" ] && [ -n "${wdev:-}${ifc:-}" ]; then
++    awk '!seen[tolower($1)]++' "$WIFI_STATIONS_STAGE" > "$S.dedup" && mv -f "$S.dedup" "$WIFI_STATIONS_STAGE"
+ fi
++mv -f "$WIFI_STATIONS_STAGE" /tmp/wifi_stations.tsv
+ 
+-# Export online Mesh peer names, wireless stations & downstream wired clients atomically for status_clients.awk
+-: > "$PEERS_STAGE"
+-: > "$STAS_STAGE"
+-: > "$WIRED_STAGE"
+-: > "$IP6_STAGE"
+-MESH_NODES_JSON="[]"
+-MESH_PEERS_RAW=""
+-if [ -s /tmp/maxnet_mesh_peers_cache.json ]; then
+-  MESH_PEERS_RAW=$(cat /tmp/maxnet_mesh_peers_cache.json 2>/dev/null)
+-fi
+-if [ -z "$MESH_PEERS_RAW" ] || ! printf '%s' "$MESH_PEERS_RAW" | jq -e '.devices | type == "array"' >/dev/null 2>&1; then
+-  MESH_PEERS_RAW=$(curl -sS --max-time 1 "http://127.0.0.1:7682/mesh/local/mesh_list" 2>/dev/null || echo '{"devices":[]}')
+-fi
+-if [ -n "$MESH_PEERS_RAW" ]; then
+-  MESH_NODES_JSON=$(printf '%s' "$MESH_PEERS_RAW" | jq -c 'if (.devices | type) == "array" then .devices else [] end' 2>/dev/null || echo '[]')
+-  [ -z "$MESH_NODES_JSON" ] && MESH_NODES_JSON="[]"
+-  if [ "$MESH_NODES_JSON" != "[]" ]; then
+-    printf '%s' "$MESH_NODES_JSON" | jq -r '
+-      .[]? |
+-      (if (.device_id // "") != "" then
+-        (.telemetry.lan_ip // .ip // "") as $ip |
+-        (.telemetry.hostname // .hostname // "MAXNET-NODE") as $nm |
+-        (if .online == true then "1" else "0" end) as $on |
+-        (.mode // "mesh_node") as $md |
+-        ([(.device_id | ascii_downcase), ((.sta_macs // .telemetry.sta_macs // [])[]? | ascii_downcase)] | unique[] | ["P", ., $ip, $nm, $on, $md] | @tsv)
+-      else empty end),
+-      (if .online == true then
+-        . as $ap |
+-        ($ap.device_id | ascii_downcase) as $apid |
+-        ($ap.telemetry.hostname // $ap.hostname // "MAXNET-NODE") as $apname |
+-        ($ap.telemetry.lan_ip // $ap.ip // "") as $apip |
+-        ($ap.mode // "mesh_node") as $apmode |
+-        (
+-          ($ap.telemetry.wifi_stations[]? | ["S", (.mac // "" | ascii_downcase), $apid, $apname, $apip, $apmode, (.band // "5 GHz"), ((.signal_dbm // -65)|tostring), (.tx_bitrate // ""), (.rx_bitrate // ""), ((.tx_bytes // 0)|tostring), ((.rx_bytes // 0)|tostring), (.ssid // ""), ((.connected_sec // 0)|tostring)] | @tsv),
+-          ($ap.telemetry.local_topology.ports[]? | select(.is_uplink != true) | .label as $plabel | .name as $pname | (.speed_mbps // 0) as $pspd | .clients[]? | ["W", (.mac // "" | ascii_downcase), $apid, $apname, $apip, $apmode, ($plabel // "LAN"), ($pname // "lan"), (($pspd // 0)|tostring)] | @tsv),
+-          (($ap.telemetry.ip6_neighbors // {}) | to_entries[]? | (.key | ascii_downcase) as $km | .value[]? | ["6", $km, .] | @tsv)
+-        )
+-      else empty end)
+-    ' 2>/dev/null | awk -F'\t' -v pf="$PEERS_STAGE" -v sf="$STAS_STAGE" -v wf="$WIRED_STAGE" -v i6f="$IP6_STAGE" '
+-      $1=="P" { sub(/^P\t/, ""); print > pf }
+-      $1=="S" { sub(/^S\t/, ""); print > sf }
+-      $1=="W" { sub(/^W\t/, ""); print > wf }
+-      $1=="6" { sub(/^6\t/, ""); print > i6f }
+-    ' || true
+-  fi
+-fi
+-if [ "$OP_MODE" != "router" ] && [ "$OP_MODE" != "wisp" ]; then
+-  CTRL_ID_ST=$(printf '%s' "$MESH_LOCAL_JSON" | jq -r '.controller_id // empty' 2>/dev/null | tr 'A-Z' 'a-z')
+-  CTRL_IP_ST=$(printf '%s' "$MESH_LOCAL_JSON" | jq -r '.controller_ip // empty' 2>/dev/null)
+-  CTRL_NAME_ST=$(printf '%s' "$MESH_LOCAL_JSON" | jq -r '.controller_name // empty' 2>/dev/null)
+-  if [ -n "$CTRL_ID_ST" ] && [ -n "$CTRL_IP_ST" ]; then
+-    printf '%s\t%s\t%s\t1\trouter\n' "$CTRL_ID_ST" "$CTRL_IP_ST" "${CTRL_NAME_ST:-MAXNET}" >> "$PEERS_STAGE"
+-  fi
++# --- 4. Uplink and ports (sysfs only) ----------------------------------------------------
++UPLINK_MODE=disconnected
++UPLINK_SPEED=0
++UPLINK_CONNECTED=false
++if [ "$OP_MODE" = "mesh_node" ] || [ "$OP_MODE" = "ap" ] || [ "$OP_MODE" = "bridge" ]; then
++    case "$OP_MODE" in mesh_node) UPLINK_MODE="mesh_bridge" ;; bridge) UPLINK_MODE="bridge" ;; *) UPLINK_MODE="ap_bridge" ;; esac
++    UPLINK_CONNECTED=true
++    [ -n "$CTRL_IP" ] && GW_IP="$CTRL_IP"
++    [ -n "$GW_IP" ] && WAN_IP="$GW_IP"
++    DEFAULT_WAN_DEV="br-lan"
++    DEFAULT_WAN_IF="ap_bridge"
++    for p in wan lan1 lan2; do
++        rdn "/sys/class/net/$p/speed"
++        [ "$RD" -gt "$UPLINK_SPEED" ] && UPLINK_SPEED="$RD"
++    done
++elif [ -n "$DEFAULT_WAN_DEV" ]; then
++    UPLINK_CONNECTED=true
++    case "$DEFAULT_WAN_IF:$DEFAULT_WAN_DEV" in
++        wwan:*|*:phy*-sta*|*:wlan*|*:phy*) UPLINK_MODE=repeater ;;
++        *usb*:*|*:usb*) UPLINK_MODE=usb_tether ;;
++        pppoe*:*|*:ppp*) UPLINK_MODE=pppoe ;;
++        *) UPLINK_MODE=standard ;;
++    esac
++    rdn "/sys/class/net/$DEFAULT_WAN_DEV/speed"; UPLINK_SPEED="$RD"
++    # Only a Wi-Fi uplink has a bit rate; asking iwinfo about any other device costs ~100 ms for nothing
++    if [ "$UPLINK_SPEED" -eq 0 ] && { [ "$UPLINK_MODE" = "repeater" ] || [ -e "/sys/class/net/$DEFAULT_WAN_DEV/phy80211" ]; } && command -v iwinfo >/dev/null 2>&1; then
++        UPLINK_SPEED=$(iwinfo "$DEFAULT_WAN_DEV" info 2>/dev/null | awk '/Bit Rate:/ {r = $3; exit} END {if (r ~ /^[0-9.]+$/) printf "%d", r; else print 0}')
++    fi
+ fi
+-mv -f "$PEERS_STAGE" /tmp/maxnet_status_mesh_peers.tsv 2>/dev/null || rm -f "$PEERS_STAGE"
+-mv -f "$STAS_STAGE" /tmp/maxnet_status_mesh_stas.tsv 2>/dev/null || rm -f "$STAS_STAGE"
+-mv -f "$WIRED_STAGE" /tmp/maxnet_status_mesh_wired.tsv 2>/dev/null || rm -f "$WIRED_STAGE"
+-mv -f "$IP6_STAGE" /tmp/maxnet_status_mesh_ip6.tsv 2>/dev/null || rm -f "$IP6_STAGE"
+-[ ! -s /tmp/lan_names.tsv ] && curl -sS --max-time 1 "http://127.0.0.1:7682/mesh/local/lan_names" >/dev/null 2>&1 || true
+ 
+-CLIENTS_JSON=$(awk -v lan_ip="$LAN_IP" -v router_mac="$ROUTER_MAC" \
++PORTS_TSV=""
++for p in lan1 lan2 wan; do
++    rdn /sys/class/net/$p/speed; s="$RD"
++    rd /sys/class/net/$p/carrier; st="down"
++    { [ "$RD" = "1" ] || [ "$s" -gt 0 ]; } && st="up"
++    rd /sys/class/net/$p/duplex; d="$RD"
++    if [ "$p" = "wan" ] && [ "$st" = "down" ]; then
++        _wl_dev=$(uci -q get network.wan_lan.device 2>/dev/null || true)
++        case "$_wl_dev" in
++            lan1|lan4)
++                if [ -d "/sys/class/net/$_wl_dev" ] && [ ! -d "/sys/class/net/$_wl_dev/brport" ]; then
++                    rdn "/sys/class/net/$_wl_dev/speed"; _rs="$RD"
++                    rd "/sys/class/net/$_wl_dev/carrier"
++                    if [ "$RD" = "1" ] || [ "$_rs" -gt 0 ]; then
++                        st="up"; s="$_rs"
++                        rd "/sys/class/net/$_wl_dev/duplex"; d="$RD"
++                    fi
++                fi ;;
++        esac
++        [ -d /sys/class/net/pppoe-wan ] && st="up"
++        [ "$WAN_IF_UP" = "true" ] && st="up"
++    fi
++    PORTS_TSV="${PORTS_TSV}${p}${TAB}${s}${TAB}${d:-none}${TAB}${st}
++"
++done
++
++WAN_STAT_DEV="${DEFAULT_WAN_DEV:-usb0}"
++[ -d "/sys/class/net/$WAN_STAT_DEV" ] || WAN_STAT_DEV="usb0"
++rdn "/sys/class/net/$WAN_STAT_DEV/statistics/rx_bytes"; USB_RX_B="$RD"
++rdn "/sys/class/net/$WAN_STAT_DEV/statistics/tx_bytes"; USB_TX_B="$RD"
++
++# --- 5. Clients --------------------------------------------------------------------------
++[ ! -s /tmp/lan_names.tsv ] && curl -sS --max-time 1 "http://127.0.0.1:7682/mesh/local/lan_names" >/dev/null 2>&1
++awk -v lan_ip="$LAN_IP" -v router_mac="$ROUTER_MAC" \
+     -v router_host="$ROUTER_HOST" -v router_ip6="$ROUTER_IP6" \
+     -v op_mode="$OP_MODE" -v br_port_map="$BR_PORT_MAP" \
+     -f /usr/lib/maxnet/conntrack_common.awk \
+-    -f /usr/lib/maxnet/status_clients.awk)
+-
+-if [ -s /etc/traffic_lifetime.json ] && jq -e 'type == "object"' /etc/traffic_lifetime.json >/dev/null 2>&1; then
+-    LIFETIME_JSON=$(cat /etc/traffic_lifetime.json 2>/dev/null)
+-else
+-    LIFETIME_JSON='{"lifetime_rx_bytes":0,"lifetime_tx_bytes":0,"lifetime_total_bytes":0,"lifetime_rx_gb":"0.00","lifetime_tx_gb":"0.00","lifetime_total_gb":"0.00"}'
+-fi
++    -f /usr/lib/maxnet/status_clients.awk > "$S.clients"
+ 
+-# Prefer pre-built RAM topology tree (/tmp/topology_tree.json); honor manual mode from /etc/topology_layers.json
+-if [ -s /etc/topology_layers.json ] && grep -q '"manual"' /etc/topology_layers.json 2>/dev/null && [ "$(jq -r '.tree.discovery_mode // .discovery_mode // ""' /etc/topology_layers.json 2>/dev/null)" = "manual" ]; then
+-    TOPOLOGY_LAYERS_JSON=$(cat /etc/topology_layers.json 2>/dev/null)
+-elif [ -s /tmp/topology_tree.json ] && jq -e '.tree' /tmp/topology_tree.json >/dev/null 2>&1; then
+-    TOPOLOGY_LAYERS_JSON=$(cat /tmp/topology_tree.json 2>/dev/null)
+-else
+-    [ -x /usr/bin/topology_auto_detect.sh ] && (flock -n 9 /usr/bin/topology_auto_detect.sh --ram-only >/dev/null 2>&1 || true) 9>/tmp/topo_update.lock </dev/null >/dev/null 2>&1 &
+-    if [ -s /etc/topology_layers.json ] && jq -e 'type == "object"' /etc/topology_layers.json >/dev/null 2>&1; then
+-        TOPOLOGY_LAYERS_JSON=$(cat /etc/topology_layers.json 2>/dev/null)
+-    else
+-        TOPOLOGY_LAYERS_JSON='{}'
+-    fi
+-fi
+-
+-if [ -s /tmp/usb_devices.json ] && jq -e 'type == "array"' /tmp/usb_devices.json >/dev/null 2>&1; then
+-    USB_DEVICES_JSON=$(cat /tmp/usb_devices.json 2>/dev/null)
+-else
+-    USB_DEVICES_JSON="[]"
+-fi
++# --- 6. Topology source, optional hardware, services ---------------------------------------
++TOPO_FILE=/dev/null
++case "$TOPO_SRC" in
++    etc) TOPO_FILE=/etc/topology_layers.json ;;
++    tmp) TOPO_FILE=/tmp/topology_tree.json ;;
++    *)
++        [ -x /usr/bin/topology_auto_detect.sh ] && (flock -n 9 /usr/bin/topology_auto_detect.sh --ram-only >/dev/null 2>&1 || true) 9>/tmp/topo_update.lock </dev/null >/dev/null 2>&1 &
++        TOPO_FILE="$TOPO_ETC" ;;
++esac
+ 
+-# 3. High-Speed Low-Overhead Telemetry from Daemon Cache (0ms latency, zero phone load)
+-if [ -s /tmp/phone_telemetry.json ] && jq -e 'type == "object"' /tmp/phone_telemetry.json >/dev/null 2>&1; then
+-    MOBILE_JSON=$(cat /tmp/phone_telemetry.json)
+-else
+-    MOBILE_JSON='{"connected":false,"model":"No Device","cellular":{"pci":0,"band":"--","frequency":"--","arfcn":"--","rsrp_dbm":0,"sinr_db":0,"operator":"Offline"}}'
++STAT_JSON="/tmp/traffic_stats.json"
++[ ! -f "$STAT_JSON" ] && [ -f /etc/traffic_stats.json ] && STAT_JSON="/etc/traffic_stats.json"
++WAN_TOT_MB=""; USB_RX_MB=0; USB_TX_MB=0
++if [ ! -f "$STAT_JSON" ]; then
++    STAT_JSON=/dev/null
++    read -r USB_RX_MB USB_TX_MB WAN_TOT_MB <<EOF_MB
++$(awk -v r="$USB_RX_B" -v t="$USB_TX_B" 'BEGIN {r = sprintf("%.2f", r/1048576); t = sprintf("%.2f", t/1048576); printf "%s %s %.2f\n", r, t, r + t}')
++EOF_MB
++fi
++
++: > "$S.ts"
++if [ -S /var/run/tailscale/tailscaled.sock ] && pidof tailscaled >/dev/null 2>&1; then
++    curl -s --max-time 1 --unix-socket /var/run/tailscale/tailscaled.sock http://local-tailscaled.sock/localapi/v0/status > "$S.ts" 2>/dev/null
+ fi
+ 
+-_US="$(printf '\037')"
+-IFS="$_US" read -r P_CONN P_PCI P_BAND P_FREQ P_ARFCN P_RSRP P_SINR P_OP P_PA_TEMP P_CELL_IP <<EOF_MOB
+-$(printf '%s' "$MOBILE_JSON" | jq -r '[(.connected // false), (.cellular.pci // 0), ((.cellular.band // "--") | tostring), (.cellular.frequency // "--"), (.cellular.arfcn // "--"), (.cellular.rsrp_dbm // 0), (.cellular.sinr_db // 0), (.cellular.operator // "Offline"), (.cellular.pa_temp_c // 0), (.cell_ip // "--")] | map(tostring) | join("\u001f")' 2>/dev/null)
+-EOF_MOB
+-[ -n "$P_CONN" ] || P_CONN=false
+-case "$P_PCI" in ''|*[!0-9-]*) P_PCI=0 ;; esac
+-[ -n "$P_BAND" ] || P_BAND="--"
+-[ -n "$P_FREQ" ] || P_FREQ="--"
+-[ -n "$P_ARFCN" ] || P_ARFCN="--"
+-case "$P_RSRP" in ''|*[!0-9.-]*) P_RSRP=0 ;; esac
+-case "$P_SINR" in ''|*[!0-9.-]*) P_SINR=0 ;; esac
+-[ -n "$P_OP" ] || P_OP="Offline"
+-case "$P_PA_TEMP" in ''|*[!0-9.-]*) P_PA_TEMP=0 ;; esac
+-[ -n "$P_CELL_IP" ] || P_CELL_IP="--"
+-P_NEIGHBORS=$(printf '%s' "$MOBILE_JSON" | jq -c '.cellular.neighbors // []' 2>/dev/null || echo '[]')
+-
+-STAT_JSON="/tmp/traffic_stats.json"; [ ! -f "$STAT_JSON" ] && [ -f "/etc/traffic_stats.json" ] && STAT_JSON="/etc/traffic_stats.json"
+-if [ -f "$STAT_JSON" ]; then
+-    IFS='	' read -r WAN_RX_B WAN_TX_B USB_RX_MB USB_TX_MB WAN_TOT_MB <<EOF_STAT
+-$(jq -r '[(.wan.rx_bytes // 0), (.wan.tx_bytes // 0), (.wan.rx_mb // "0.00"), (.wan.tx_mb // "0.00"), (.wan.total_mb // "0.00")] | @tsv' "$STAT_JSON" 2>/dev/null)
+-EOF_STAT
+-else
+-    WAN_RX_B=$USB_RX_B
+-    WAN_TX_B=$USB_TX_B
+-    WAN_TOT_MB=$(awk -v r="$USB_RX_MB" -v t="$USB_TX_MB" 'BEGIN {printf "%.2f", r + t}')
+-fi
+-TS_STATE="Stopped"; TS_ONLINE=false; TS_IP=""; TS_HOST="MAXNET"
+-if pidof tailscaled >/dev/null 2>&1; then
+-    TS_RAW=$(curl -s --max-time 1 --unix-socket /var/run/tailscale/tailscaled.sock http://local-tailscaled.sock/localapi/v0/status 2>/dev/null || echo "")
+-    if [ -n "$TS_RAW" ]; then
+-        IFS="$_US" read -r TS_STATE TS_ONLINE TS_IP TS_HOST <<EOF_TS
+-$(printf '%s' "$TS_RAW" | jq -r '[(.BackendState // "Stopped"), (.Self.Online // false), (.Self.TailscaleIPs[0] // ""), (.Self.HostName // "MAXNET")] | map(tostring) | join("\u001f")' 2>/dev/null)
+-EOF_TS
+-    fi
+-fi
+-[ -n "$TS_STATE" ] || TS_STATE="Stopped"
+-[ -n "$TS_ONLINE" ] || TS_ONLINE=false
+-[ -n "$TS_HOST" ] || TS_HOST="MAXNET"
+-
+-if [ "$P_CONN" = "true" ] && [ -n "$P_PCI" ] && [ "$P_PCI" != "0" ]; then
+-    TOWERS_JSON=$(jq -cn \
+-      --argjson pci "${P_PCI:-0}" \
+-      --arg band "$P_BAND" \
+-      --arg freq "$P_FREQ" \
+-      --arg arfcn "$P_ARFCN" \
+-      --argjson rsrp "${P_RSRP:-0}" \
+-      --argjson sinr "${P_SINR:-0}" \
+-      --arg carrier "$P_OP" \
+-      --argjson neigh "${P_NEIGHBORS:-[]}" \
+-      '[{pci:$pci, band:$band, freq:$freq, arfcn:$arfcn, rsrp_dbm:$rsrp, sinr_db:$sinr, carrier:$carrier, is_serving:true, status:"Connected"}] + [($neigh[]? | . + {is_serving:false, status:"Available"})]' 2>/dev/null)
+-fi
+-[ -z "$TOWERS_JSON" ] && TOWERS_JSON="[]"
+-export HOME=/root
+-if pidof adb >/dev/null 2>&1; then
++ADB_DEVS="[]"
++if command -v adb >/dev/null 2>&1 && pidof adb >/dev/null 2>&1; then
+     ADB_DEVS=$(timeout 1 adb devices -l 2>/dev/null | awk 'NR>1 && $2=="device"{s=$1; m="Android"; for(i=3;i<=NF;i++) if($i ~ /^model:/) m=substr($i,7); printf "%s\t%s\n", s, m}' | jq -Rsc 'split("\n") | map(select(length>0) | split("\t") | {serial:.[0], model:(.[1] // "Android")})' 2>/dev/null)
+-else
+-    ADB_DEVS="[]"
+ fi
+ [ -z "$ADB_DEVS" ] && ADB_DEVS="[]"
+ 
+-# -------------------------------------------------------------
+-# USB Storage mounts & filesystem detection
+-# -------------------------------------------------------------
+ USB_STORAGE_MOUNTED=false
+-USB_STORAGE_DEV=""
+-USB_STORAGE_NAME=""
+-USB_STORAGE_MOUNT=""
+-USB_STORAGE_TOTAL=""
+-USB_STORAGE_FREE=""
+-USB_STORAGE_USED=""
+-USB_STORAGE_PCT=0
+-
+-STOR_LINE=$(df -Ph 2>/dev/null | awk '$6 ~ /^\/mnt\/storage\// {print; found=1; exit} $6 ~ /^\/mnt\/(storage|pendrive)/ {if (!alt) alt=$0} END {if (!found && alt) print alt}')
++USB_STORAGE_DEV=""; USB_STORAGE_NAME=""; USB_STORAGE_MOUNT=""
++USB_STORAGE_TOTAL=""; USB_STORAGE_FREE=""; USB_STORAGE_USED=""; USB_STORAGE_PCT=0
++STOR_LINE=""
++while read -r _ f _; do
++    case "$f" in /mnt/storage*|/mnt/pendrive*) STOR_LINE=1; break ;; esac
++done < /proc/mounts
++[ -n "$STOR_LINE" ] && STOR_LINE=$(df -Ph 2>/dev/null | awk '$6 ~ /^\/mnt\/storage\// {print; found=1; exit} $6 ~ /^\/mnt\/(storage|pendrive)/ {if (!alt) alt=$0} END {if (!found && alt) print alt}')
+ if [ -n "$STOR_LINE" ]; then
+     USB_STORAGE_MOUNTED=true
+@@ -656,15 +603,4 @@
+ fi
+ 
+-USB_HUB_JSON=$(jq -n \
+-  --argjson connected "$HAS_HUB" \
+-  --arg model "${HUB_MODEL:-GL3523 USB 3.0 Hub}" \
+-  --arg mfg "${HUB_MFG:-GenesysLogic}" \
+-  --argjson ports "${HUB_PORTS:-4}" \
+-  --argjson speed "${HUB_SPEED:-5000}" \
+-  --argjson available_ports "${HUB_AVAIL_PORTS:-4}" \
+-  --argjson connected_count "${HUB_CONN_COUNT:-0}" \
+-  --argjson ports_list "${HUB_PORTS_JSON:-[]}" \
+-  '{"connected": $connected, "model": $model, "manufacturer": $mfg, "ports": $ports, "speed_mbps": $speed, "available_ports": $available_ports, "connected_count": $connected_count, "ports_list": $ports_list}')
+-
+ if [ "$HAS_USB_DEV" = "true" ] && [ -d /sys/class/net/usb0 ]; then
+   _usb_ls=$(cat /sys/class/net/usb0/speed 2>/dev/null | tr -cd '0-9-')
+@@ -692,22 +628,6 @@
+ fi
+ 
+-if [ -s /tmp/multilink_status.json ] && jq -e 'type == "object"' /tmp/multilink_status.json >/dev/null 2>&1; then
+-    MULTILINK_JSON=$(cat /tmp/multilink_status.json)
+-else
+-    MULTILINK_JSON='{"active_count":1,"mode":"AUTO MERGE","limit_mbps":0,"combined_speed_mbps":0,"links":[]}'
+-fi
+-
+-# -------------------------------------------------------------
+-# Repeater (WWAN) Uplink Status Detection
+-# -------------------------------------------------------------
+-WWAN_DISABLED=$(uci -q get wireless.wwan.disabled || echo "0")
+-WWAN_STATUS=$(ubus -t 2 call network.interface.wwan status 2>/dev/null)
+-WWAN_UP=false; WWAN_DEV=""; WWAN_IP=""; WWAN_GW=""
+-if [ -n "$WWAN_STATUS" ]; then
+-    IFS="$_US" read -r WWAN_UP WWAN_DEV WWAN_IP WWAN_GW <<EOF_WWAN
+-$(printf '%s' "$WWAN_STATUS" | jq -r '[(.up // false), (.l3_device // .device // ""), (.["ipv4-address"][0].address // ""), (.route[0].nexthop // "")] | map(tostring) | join("\u001f")' 2>/dev/null)
+-EOF_WWAN
+-fi
+-if [ "$WWAN_DISABLED" != "1" ] && [ "$WWAN_UP" = "true" ]; then
++REPEATER_JSON='{"connected":false,"ssid":"","ip":""}'
++if [ "$WWAN_UP" = "true" ] && [ "$(uci -q get wireless.wwan.disabled)" != "1" ]; then
+     [ -n "$WWAN_DEV" ] || WWAN_DEV=$(iw dev 2>/dev/null | awk '/^[ \t]*Interface /{i=$2} /type managed/{print i; exit}')
+     WWAN_SSID=$(uci -q get wireless.wwan.ssid 2>/dev/null)
+@@ -715,4 +635,5 @@
+     WWAN_INFO=""
+     [ -n "$WWAN_DEV" ] && WWAN_INFO=$(iwinfo "$WWAN_DEV" info 2>/dev/null)
++    _US="$(printf '\037')"   # not a tab: read would swallow empty fields
+     IFS="$_US" read -r IW_SSID IW_BSSID WWAN_BITRATE WWAN_SIGNAL WWAN_BAND <<EOF_IW
+ $(printf '%s\n' "$WWAN_INFO" | awk '
+@@ -738,10 +659,7 @@
+         --arg band "${WWAN_BAND:-5 GHz}" \
+         '{connected: $up, device: $dev, ssid: $ssid, bssid: $bssid, ip: $ip, gateway: $gw, bitrate: $bitrate, signal: $signal, band: $band}')
+-else
+-    REPEATER_JSON='{"connected":false,"ssid":"","ip":""}'
+ fi
+ 
+ type sync_reboot_required_state >/dev/null 2>&1 && sync_reboot_required_state
+-
+ REBOOT_REQUIRED="false"
+ REBOOT_REASON=""
+@@ -750,134 +668,92 @@
+     REBOOT_REASON=$(cat /var/run/maxnet_reboot_reason 2>/dev/null || echo "Configuration changes require a gateway reboot.")
+ fi
+-
+-NOW_EPOCH=$(date +%s 2>/dev/null || echo 0)
+-NOW_TS=$(date -u '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo "")
+-KERNEL_STR="Linux $(uname -r 2>/dev/null || echo "6.18") MAXNET"
+-BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "")
+-ZRAM_USED_PCT=$(awk -v u="$SWAP_USED" -v t="$SWAP_TOTAL" 'BEGIN {if(t>0) printf "%.1f", (u*100)/t; else print 0}')
+-
+-USB_STORAGE_JSON=$(jq -cn \
+-    --argjson mounted "${USB_STORAGE_MOUNTED:-false}" \
+-    --arg dev "${USB_STORAGE_DEV:-}" \
+-    --arg name "${USB_STORAGE_NAME:-}" \
+-    --arg mp "${USB_STORAGE_MOUNT:-}" \
+-    --arg total "${USB_STORAGE_TOTAL:-}" \
+-    --arg used "${USB_STORAGE_USED:-}" \
+-    --arg free "${USB_STORAGE_FREE:-}" \
+-    --argjson pct "${USB_STORAGE_PCT:-0}" \
+-    '{mounted:$mounted,device:$dev,name:$name,mount_point:$mp,total:$total,used:$used,free:$free,use_pct:$pct}')
+-
+-NETWORK_JSON=$(jq -cn \
+-    --arg lan_ip "${LAN_IP:-}" \
+-    --arg netmask "${LAN_NETMASK:-255.255.255.0}" \
+-    --arg lan_cidr "${LAN_CIDR:-}" \
+-    --arg lan_ipv6 "${LAN_IP6:-}" \
+-    --arg public_ipv6 "${PUBLIC_IPV6:-}" \
+-    --arg wan_ip "${WAN_IP:-}" \
+-    --arg gateway_ip "${GW_IP:-}" \
+-    --arg gateway_ipv6 "${GW_IP6:-}" \
+-    --argjson uplink "${UPLINK_JSON:-null}" \
+-    --arg dns_ip "${DNS_IP:-}" \
+-    --arg dns_ipv6 "${DNS_IP6:-}" \
+-    --arg cell_ip "${P_CELL_IP:-}" \
+-    --argjson ports "${PORTS_JSON:-[]}" \
+-    '{lan_ip:$lan_ip,netmask:$netmask,lan_cidr:$lan_cidr,lan_ipv6:$lan_ipv6,public_ipv6:$public_ipv6,wan_ip:$wan_ip,tether_ip:$wan_ip,gateway_ip:$gateway_ip,gateway_ipv6:$gateway_ipv6,uplink:$uplink,dns_ip:$dns_ip,dns_ipv6:$dns_ipv6,cell_ip:$cell_ip,ports:$ports}')
+-
+-TAILSCALE_JSON=$(jq -cn \
+-    --arg bs "${TS_STATE:-Stopped}" \
+-    --argjson on "${TS_ONLINE:-false}" \
+-    --arg ip "${TS_IP:-}" \
+-    --arg hn "${TS_HOST:-MAXNET}" \
+-    '{backend_state:$bs,online:$on,ip:$ip,hostname:$hn}')
+-
+-ROUTER_JSON=$(jq -cn \
+-    --arg hostname "${ROUTER_HOST:-MAXNET}" \
+-    --arg model "${ROUTER_MODEL:-MAXNET AX6000 Gateway}" \
+-    --arg soc_code "${SOC_CODE:-X}" \
+-    --arg base_mac "${BASE_MAC:-}" \
+-    --arg mac4 "${MAC4:-}" \
+-    --arg kernel "$KERNEL_STR" \
+-    --arg boot_id "$BOOT_ID" \
+-    --argjson reboot_required "${REBOOT_REQUIRED:-false}" \
+-    --arg reboot_reason "${REBOOT_REASON:-}" \
+-    --arg uptime "${UPTIME_FMT:-0h 0m 0s}" \
+-    --argjson uptime_seconds "${UPTIME_SEC:-0}" \
+-    --arg l1 "${LOAD_1:-0}" --arg l5 "${LOAD_5:-0}" --arg l15 "${LOAD_15:-0}" \
+-    --argjson cpu_pct "${CPU_PCT:-0}" \
+-    --argjson temp_c "${R_TEMP_C:-0}" \
+-    --argjson mem_total "$((MEM_TOTAL / 1024))" \
+-    --argjson mem_avail "$((MEM_AVAIL / 1024))" \
+-    --argjson mem_used "$((MEM_USED / 1024))" \
+-    --argjson mem_pct "${MEM_PCT:-0}" \
+-    --argjson mem_phys_total "$((MEM_PHYS_TOTAL / 1024))" \
+-    --argjson mem_phys_avail "$((MEM_PHYS_AVAIL / 1024))" \
+-    --argjson mem_phys_free "$((MEM_FREE / 1024))" \
+-    --argjson mem_phys_cached "$(((MEM_BUFFERS + MEM_CACHED) / 1024))" \
+-    --argjson mem_phys_used "$((MEM_PHYS_USED / 1024))" \
+-    --argjson mem_phys_pct "${MEM_PHYS_PCT:-0}" \
+-    --argjson zram_total "$((SWAP_TOTAL / 1024))" \
+-    --argjson zram_used "$((SWAP_USED / 1024))" \
+-    --argjson zram_pct "${ZRAM_USED_PCT:-0}" \
+-    --argjson st_total "${OVERLAY_TOTAL:-0}" \
+-    --argjson st_free "${OVERLAY_FREE:-0}" \
+-    --argjson st_pct "${OVERLAY_PCT:-0}" \
+-    --argjson usb_conn "${HAS_USB_DEV:-false}" \
+-    --argjson usb_spd "${USB_DEV_SPEED:-0}" \
+-    --argjson usb_link_spd "${USB_DEV_LINK_SPEED:-0}" \
+-    --arg usb_link "${USB_DEV_LINK:-Disconnected}" \
+-    --argjson usb_mtu "${USB_DEV_MTU:-0}" \
+-    --argjson usb_rx_mb "${ACT_USB_RX_MB:-0}" \
+-    --argjson usb_tx_mb "${ACT_USB_TX_MB:-0}" \
+-    --argjson usb_rx_p "${ACT_USB_RX_P:-0}" \
+-    --argjson usb_tx_p "${ACT_USB_TX_P:-0}" \
+-    --argjson usb_rx_e "${ACT_USB_RX_E:-0}" \
+-    --argjson usb_tx_e "${ACT_USB_TX_E:-0}" \
+-    '{hostname:$hostname,model:$model,soc_code:$soc_code,base_mac:$base_mac,mac4:$mac4,kernel:$kernel,boot_id:$boot_id,reboot_required:$reboot_required,reboot_reason:$reboot_reason,uptime:$uptime,uptime_seconds:$uptime_seconds,load_avg:[$l1,$l5,$l15],cpu_pct:$cpu_pct,temp_c:$temp_c,memory:{total_mb:$mem_total,available_mb:$mem_avail,used_mb:$mem_used,used_pct:$mem_pct,phys_total_mb:$mem_phys_total,phys_avail_mb:$mem_phys_avail,phys_free_mb:$mem_phys_free,phys_cached_mb:$mem_phys_cached,phys_used_mb:$mem_phys_used,phys_used_pct:$mem_phys_pct,zram_total_mb:$zram_total,zram_used_mb:$zram_used,zram_used_pct:$zram_pct},storage:{total_mb:$st_total,free_mb:$st_free,used_pct:$st_pct},usb:{connected:$usb_conn,speed_mbps:$usb_spd,link_speed_mbps:$usb_link_spd,link_mode:$usb_link,mtu:$usb_mtu,rx_mb:$usb_rx_mb,tx_mb:$usb_tx_mb,rx_packets:$usb_rx_p,tx_packets:$usb_tx_p,rx_errors:$usb_rx_e,tx_errors:$usb_tx_e}}')
+-
+-OP_MODE_JSON=$(jq -Rcn --arg v "$OP_MODE" '$v')
+-FW_JSON=$(jq -Rcn --arg v "$FIRMWARE_VER" '$v')
+-TS_STR_JSON=$(jq -Rcn --arg v "$NOW_TS" '$v')
+-
+-cat << JSON
+-{
+-  "operation_mode": ${OP_MODE_JSON},
+-  "mesh": ${MESH_LOCAL_JSON},
+-  "repeater": ${REPEATER_JSON},
+-  "usb_hub": ${USB_HUB_JSON},
+-  "usb_storage": ${USB_STORAGE_JSON},
+-  "multilink": ${MULTILINK_JSON},
+-  "traffic": {
+-    "wan_rx_bytes": ${WAN_RX_B:-0},
+-    "wan_tx_bytes": ${WAN_TX_B:-0},
+-    "live_rx_bytes": ${USB_RX_B:-0},
+-    "live_tx_bytes": ${USB_TX_B:-0},
+-    "wan_rx_mb": "${USB_RX_MB:-0}",
+-    "wan_tx_mb": "${USB_TX_MB:-0}",
+-    "wan_total_mb": "${WAN_TOT_MB:-0}"
+-  },
+-  "epoch": ${NOW_EPOCH},
+-  "timestamp": ${TS_STR_JSON},
+-  "firmware": ${FW_JSON},
+-  "lifetime_traffic": ${LIFETIME_JSON},
+-  "topology_layers": ${TOPOLOGY_LAYERS_JSON},
+-  "network": ${NETWORK_JSON},
+-  "clients": ${CLIENTS_JSON},
+-  "towers": ${TOWERS_JSON:-[]},
+-  "adb_devices": ${ADB_DEVS},
+-  "tailscale": ${TAILSCALE_JSON},
+-  "router": ${ROUTER_JSON},
+-  "usb_devices": ${USB_DEVICES_JSON:-[]},
+-  "mesh_nodes": ${MESH_NODES_JSON:-[]},
+-  "mobile": ${MOBILE_JSON}
+-}
+-JSON
+-} > "$TMP_CACHE"
+-
+-if [ -s "$TMP_CACHE" ] && jq -e . "$TMP_CACHE" >/dev/null 2>&1; then
++read -r NOW_EPOCH NOW_TS <<EOF_NOW
++$(date -u '+%s %Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo 0)
++EOF_NOW
++rd /proc/sys/kernel/osrelease; KERNEL_STR="Linux ${RD:-6.18} MAXNET"
++rd /proc/sys/kernel/random/boot_id; BOOT_ID="$RD"
++
++LIFE=/dev/null; USBDEV=/dev/null; PHONE=/dev/null; MLINK=/dev/null
++[ -s /etc/traffic_lifetime.json ] && LIFE=/etc/traffic_lifetime.json
++[ -s /tmp/usb_devices.json ] && USBDEV=/tmp/usb_devices.json
++[ -s /tmp/phone_telemetry.json ] && PHONE=/tmp/phone_telemetry.json
++[ -s /tmp/multilink_status.json ] && MLINK=/tmp/multilink_status.json
++
++# --- 7. Everything into one JSON document (one jq pass, which also validates it) -----------
++if jq -cn \
++    --rawfile f_mesh "$S.mesh" --rawfile f_peers "$PEERS_SRC" --rawfile f_clients "$S.clients" --rawfile f_topo "$TOPO_FILE" \
++    --rawfile f_life "$LIFE" --rawfile f_usb "$USBDEV" --rawfile f_phone "$PHONE" --rawfile f_ml "$MLINK" \
++    --rawfile f_stat "$STAT_JSON" --rawfile f_ts "$S.ts" \
++    --arg op_mode "$OP_MODE" --arg fw "$FIRMWARE_VER" --arg epoch "${NOW_EPOCH:-0}" --arg ts "$NOW_TS" \
++    --argjson repeater "$REPEATER_JSON" --argjson adb "$ADB_DEVS" \
++    --argjson hub "$HAS_HUB" --arg hub_model "${HUB_MODEL:-GL3523 USB 3.0 Hub}" --arg hub_mfg "${HUB_MFG:-GenesysLogic}" \
++    --arg hub_ports "${HUB_PORTS:-4}" --arg hub_speed "${HUB_SPEED:-5000}" --arg hub_avail "${HUB_AVAIL_PORTS:-4}" --arg hub_conn "${HUB_CONN_COUNT:-0}" --argjson hub_list "${HUB_PORTS_JSON:-[]}" \
++    --argjson st_mounted "$USB_STORAGE_MOUNTED" --arg st_dev "$USB_STORAGE_DEV" --arg st_name "$USB_STORAGE_NAME" --arg st_mp "$USB_STORAGE_MOUNT" \
++    --arg st_total "$USB_STORAGE_TOTAL" --arg st_used "$USB_STORAGE_USED" --arg st_free "$USB_STORAGE_FREE" --arg st_pct "$USB_STORAGE_PCT" \
++    --arg rx_b "$USB_RX_B" --arg tx_b "$USB_TX_B" --arg rx_mb "$USB_RX_MB" --arg tx_mb "$USB_TX_MB" --arg tot_mb "$WAN_TOT_MB" \
++    --arg up_dev "$DEFAULT_WAN_DEV" --arg up_if "$DEFAULT_WAN_IF" --arg up_mode "$UPLINK_MODE" --arg up_speed "$UPLINK_SPEED" --argjson up_conn "$UPLINK_CONNECTED" \
++    --arg lan_ip "$LAN_IP" --arg netmask "$LAN_NETMASK" --arg lan_cidr "$LAN_CIDR" --arg lan_ip6 "$LAN_IP6" --arg pub6 "$PUBLIC_IPV6" \
++    --arg wan_ip "$WAN_IP" --arg gw "$GW_IP" --arg gw6 "$GW_IP6" --arg dns "$DNS_IP" --arg dns6 "$DNS_IP6" --arg ports "$PORTS_TSV" \
++    --arg hostname "$ROUTER_HOST" --arg model "$ROUTER_MODEL" --arg soc "${SOC_CODE:-X}" --arg base_mac "$BASE_MAC" --arg mac4 "$MAC4" \
++    --arg kernel "$KERNEL_STR" --arg boot_id "$BOOT_ID" --argjson reboot "$REBOOT_REQUIRED" --arg reboot_reason "$REBOOT_REASON" \
++    --arg uptime "$UPTIME_FMT" --arg uptime_s "$UPTIME_SEC" --arg l1 "${LOAD_1:-0}" --arg l5 "${LOAD_5:-0}" --arg l15 "${LOAD_15:-0}" \
++    --arg cpu "$CPU_PCT" --arg temp "$R_TEMP_C" \
++    --arg mem "$MEM_TOTAL $MEM_AVAIL $MEM_USED $MEM_PCT $MEM_PHYS_TOTAL $MEM_PHYS_AVAIL $MEM_FREE $MEM_PHYS_CACHED $MEM_PHYS_USED $MEM_PHYS_PCT $SWAP_TOTAL $SWAP_USED $ZRAM_USED_PCT" \
++    --arg ov "$OVERLAY_TOTAL $OVERLAY_FREE $OVERLAY_PCT" \
++    --argjson usb_conn "$HAS_USB_DEV" --arg usb_link "${USB_DEV_LINK:-Disconnected}" \
++    --arg usbn "${USB_DEV_SPEED:-0} ${USB_DEV_LINK_SPEED:-0} ${USB_DEV_MTU:-0} ${ACT_USB_RX_MB:-0} ${ACT_USB_TX_MB:-0} ${ACT_USB_RX_P:-0} ${ACT_USB_TX_P:-0} ${ACT_USB_RX_E:-0} ${ACT_USB_TX_E:-0}" '
++    def js($r): try ($r | fromjson) catch null;
++    def pick($r; $t; $d): js($r) | if type == $t then . else $d end;
++    def n: (tonumber? // 0);
++    def nums: split(" ") | map(n);
++    def str($d): if . == null or . == "" then $d else tostring end;
++    pick($f_mesh; "object"; {}) as $mesh |
++    pick($f_phone; "object"; {connected:false,model:"No Device",cellular:{pci:0,band:"--",frequency:"--",arfcn:"--",rsrp_dbm:0,sinr_db:0,operator:"Offline"}}) as $mob |
++    pick($f_stat; "object"; {}) as $st | pick($f_ts; "object"; {}) as $t |
++    ($mem | nums) as $m | ($ov | nums) as $o | ($usbn | nums) as $u |
++    ($mob.cellular.pci | tostring | n) as $pci |
++    {
++      operation_mode: $op_mode,
++      mesh: $mesh,
++      repeater: $repeater,
++      usb_hub: {connected:$hub,model:$hub_model,manufacturer:$hub_mfg,ports:($hub_ports|n),speed_mbps:($hub_speed|n),available_ports:($hub_avail|n),connected_count:($hub_conn|n),ports_list:$hub_list},
++      usb_storage: {mounted:$st_mounted,device:$st_dev,name:$st_name,mount_point:$st_mp,total:$st_total,used:$st_used,free:$st_free,use_pct:($st_pct|n)},
++      multilink: pick($f_ml; "object"; {active_count:1,mode:"AUTO MERGE",limit_mbps:0,combined_speed_mbps:0,links:[]}),
++      traffic: (if $f_stat == "" then
++          {wan_rx_bytes:($rx_b|n),wan_tx_bytes:($tx_b|n),live_rx_bytes:($rx_b|n),live_tx_bytes:($tx_b|n),wan_rx_mb:$rx_mb,wan_tx_mb:$tx_mb,wan_total_mb:$tot_mb}
++        else
++          {wan_rx_bytes:($st.wan.rx_bytes // 0),wan_tx_bytes:($st.wan.tx_bytes // 0),live_rx_bytes:($rx_b|n),live_tx_bytes:($tx_b|n),
++           wan_rx_mb:($st.wan.rx_mb // "0.00" | tostring),wan_tx_mb:($st.wan.tx_mb // "0.00" | tostring),wan_total_mb:($st.wan.total_mb // "0.00" | tostring)}
++        end),
++      epoch: ($epoch|n),
++      timestamp: $ts,
++      firmware: $fw,
++      lifetime_traffic: pick($f_life; "object"; {lifetime_rx_bytes:0,lifetime_tx_bytes:0,lifetime_total_bytes:0,lifetime_rx_gb:"0.00",lifetime_tx_gb:"0.00",lifetime_total_gb:"0.00"}),
++      topology_layers: pick($f_topo; "object"; {}),
++      network: {lan_ip:$lan_ip,netmask:$netmask,lan_cidr:$lan_cidr,lan_ipv6:$lan_ip6,public_ipv6:$pub6,wan_ip:$wan_ip,tether_ip:$wan_ip,gateway_ip:$gw,gateway_ipv6:$gw6,
++        uplink:{device:$up_dev,interface:$up_if,mode:$up_mode,speed_mbps:($up_speed|n),connected:$up_conn,gateway:$gw},
++        dns_ip:$dns,dns_ipv6:$dns6,cell_ip:($mob.cell_ip | str("--")),
++        ports:($ports | split("\n") | map(select(length>0) | split("\t") | {id:.[0],speed:(.[1]|n),duplex:.[2],status:.[3]}))},
++      clients: ($f_clients | fromjson),
++      towers: (if ($mob.connected | tostring) == "true" and $pci != 0 then
++          [{pci:$pci,band:($mob.cellular.band | str("--")),freq:($mob.cellular.frequency | str("--")),arfcn:($mob.cellular.arfcn | str("--")),
++            rsrp_dbm:($mob.cellular.rsrp_dbm | tostring | n),sinr_db:($mob.cellular.sinr_db | tostring | n),carrier:($mob.cellular.operator | str("Offline")),is_serving:true,status:"Connected"}]
++          + [($mob.cellular.neighbors // [])[]? | . + {is_serving:false,status:"Available"}]
++        else [] end),
++      adb_devices: $adb,
++      tailscale: {backend_state:($t.BackendState | str("Stopped")),online:($t.Self.Online // false),ip:($t.Self.TailscaleIPs[0]? // ""),hostname:($t.Self.HostName | str("MAXNET"))},
++      router: {hostname:$hostname,model:$model,soc_code:$soc,base_mac:$base_mac,mac4:$mac4,kernel:$kernel,boot_id:$boot_id,reboot_required:$reboot,reboot_reason:$reboot_reason,
++        uptime:$uptime,uptime_seconds:($uptime_s|n),load_avg:[$l1,$l5,$l15],cpu_pct:($cpu|n),temp_c:($temp|n),
++        memory:{total_mb:$m[0],available_mb:$m[1],used_mb:$m[2],used_pct:$m[3],phys_total_mb:$m[4],phys_avail_mb:$m[5],phys_free_mb:$m[6],phys_cached_mb:$m[7],phys_used_mb:$m[8],phys_used_pct:$m[9],zram_total_mb:$m[10],zram_used_mb:$m[11],zram_used_pct:$m[12]},
++        storage:{total_mb:$o[0],free_mb:$o[1],used_pct:$o[2]},
++        usb:{connected:$usb_conn,speed_mbps:$u[0],link_speed_mbps:$u[1],link_mode:$usb_link,mtu:$u[2],rx_mb:$u[3],tx_mb:$u[4],rx_packets:$u[5],tx_packets:$u[6],rx_errors:$u[7],tx_errors:$u[8]}},
++      usb_devices: pick($f_usb; "array"; []),
++      mesh_nodes: (pick($f_peers; "object"; {}).devices | if type == "array" then . else [] end),
++      mobile: $mob
++    }' > "$TMP_CACHE" 2>/dev/null && [ -s "$TMP_CACHE" ]; then
+     mv -f "$TMP_CACHE" "$CACHE_FILE"
+     echo "$UPTIME_SEC" > "$CACHE_TIME"
+     send_response < "$CACHE_FILE"
+ else
+-    rm -f "$TMP_CACHE"
+     # Fallback to direct output if tmp write or JSON validation failed
+     cat <<EOF

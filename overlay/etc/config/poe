@@ -1,0 +1,5 @@
+# WAN-port PoE-out (PSE). Powers the outdoor unit / FastMile over the WAN jack.
+# enabled '1' = PoE on, '0' = off (the default: WAN may face another router).
+# Apply a change with:  /etc/init.d/poe-wan reload
+config poe 'wan'
+	option enabled '0'

@@ -1,0 +1,21 @@
+Subject: iw: do not probe a bare command word as an interface name
+
+"iw dev", "iw phy" and "iw list" reach the autodetect path with a single
+argument, where if_nametoindex() is called on the command word itself. The
+SIOCGIFINDEX ioctl makes the kernel run modprobe twice ("netdev-dev", "dev")
+on every call, which is costly when a daemon polls "iw dev".
+
+A lone interface name is never a valid command, so only look it up when
+further arguments follow. "iw reg get" does have one, so skip "reg" by name.
+
+--- a/iw.c
++++ b/iw.c
+@@ -598,7 +598,7 @@ int main(int argc, char **argv)
+ 		enum id_input idby;
+  detect:
+ 		idby = II_NONE;
+-		if ((idx = if_nametoindex(argv[0])) != 0)
++		if (argc > 1 && strcmp(argv[0], "reg") && (idx = if_nametoindex(argv[0])) != 0)
+ 			idby = II_NETDEV;
+ 		else if ((idx = phy_lookup(argv[0])) >= 0)
+ 			idby = II_PHY_NAME;

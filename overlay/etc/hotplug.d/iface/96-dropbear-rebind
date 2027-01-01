@@ -1,0 +1,12 @@
+#!/bin/sh
+# dropbear is bound to br-lan (DirectInterface -> SO_BINDTODEVICE). A network restart (every operation
+# mode switch) deletes and recreates br-lan; the old socket stays bound to the dead device and SSH is
+# refused, while procd (same command line) and maxnet_wsd (port still listed) see nothing wrong.
+# Restart dropbear when the bridge behind "lan" (or MaxNet's fallback "lan_failsafe") is a new device.
+[ "$ACTION" = ifup ] || exit 0
+case "$INTERFACE" in lan|lan_failsafe) ;; *) exit 0 ;; esac
+S=${DBR_STATE:-/var/run/dropbear.lan-ifindex}
+N=$(cat "${DBR_SYS:-/sys/class/net}/${DEVICE:-br-lan}/ifindex" 2>/dev/null); [ -n "$N" ] || exit 0
+[ "$N" = "$(cat "$S" 2>/dev/null)" ] && exit 0
+echo "$N" > "$S"
+/etc/init.d/dropbear enabled && /etc/init.d/dropbear restart

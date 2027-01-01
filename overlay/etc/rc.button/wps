@@ -1,0 +1,39 @@
+#!/bin/sh
+# AAP321NK WPS button: hold (3 s or more), single, double and triple click.
+# The action of each gesture is chosen in the web UI (Device & Hardware) and stored in
+# /etc/maxnet_hardware.json as .wps_gestures. Actions and LED helpers come from the reset
+# button's script, so both buttons can do the same things.
+[ "$ACTION" = "released" ] || exit 0
+BUTTON_LIB=1
+. /etc/rc.button/reset
+[ -n "$OVERLAY" ] || exit 0 # failsafe / no settings yet
+
+CLICKS=/tmp/wps_clicks
+GEN=/tmp/wps_click_gen
+
+wps_gesture() { # gesture, default, label
+	local act=""
+	[ -f "$CONF_FILE" ] && act=$(jq -r --arg k "$1" '.wps_gestures[$k] // empty' "$CONF_FILE" 2>/dev/null)
+	run_click_gesture "${act:-$2}" "WPS button $3"
+}
+
+if [ "${SEEN:-0}" -ge 3 ]; then
+	rm -f "$CLICKS" "$GEN"
+	wps_gesture hold poe_toggle "hold (${SEEN}s)" </dev/null >/dev/null 2>&1 &
+elif [ "${SEEN:-0}" -lt 2 ]; then
+	token="$$-$(now_ms)"
+	echo tap >> "$CLICKS"
+	echo "$token" > "$GEN"
+	(
+		sleep 2
+		read -r last < "$GEN" && [ "$last" = "$token" ] || exit 0 # another click followed
+		n=$(wc -l < "$CLICKS")
+		rm -f "$CLICKS" "$GEN"
+		case "$n" in
+			1) wps_gesture single_click disabled "single click" ;;
+			2) wps_gesture double_click wifi_toggle "double click" ;;
+			*) wps_gesture triple_click wps_pair "triple click" ;;
+		esac
+	) </dev/null >/dev/null 2>&1 &
+fi
+exit 0
