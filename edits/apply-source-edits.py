@@ -3,7 +3,6 @@
 
 Covers the high-value / low-risk edits (user asks + safety):
   - OTA guard: refuse sysupgrade OTA on nokia,aap321nk (handoff is unsafe).
-  - Telegram channel removal in cgi-bin/webhooks (keep discord + ntfy).
   - rc.local readiness loop: drop smbd/dufs (storage removed), keep tailscaled.
   - sysupgrade.conf + keep.d/maxnet: drop preserved paths for removed features.
   - maxnet_pkg_registry.json: drop ttyd/usb/samba/dufs/adb package entries.
@@ -105,39 +104,7 @@ else:
         write(path, "\n".join(ls))
         changes.append("ota worker: added AAP321NK OTA refuse guard")
 
-# ---- 4. Telegram removal in cgi-bin/webhooks ---------------------------------
-path = "files/www/cgi-bin/webhooks"
-t = read(path)
-if "api.telegram.org" not in t:
-    warns.append("webhooks: telegram already removed")
-else:
-    ls = lines_of(t)
-
-    def find(pred, start=0):
-        return next((i for i in range(start, len(ls)) if pred(ls[i])), None)
-
-    # 4a. dispatch block: '# 1. Telegram' .. just before '# 2. Discord'
-    a = find(lambda l: l.strip() == "# 1. Telegram")
-    b = find(lambda l: l.strip() == "# 2. Discord")
-    if a is not None and b is not None and a < b:
-        del ls[a:b]              # removes telegram send + trailing blank; keeps '# 2. Discord'
-        changes.append("webhooks: removed telegram dispatch block")
-    else:
-        warns.append("webhooks: telegram dispatch anchors not found")
-
-    # 4b. test action: drop telegram if-branch, promote discord elif -> if
-    a = find(lambda l: l.strip() == 'if [ "$PROVIDER" = "telegram" ]; then')
-    c = find(lambda l: l.strip() == 'elif [ "$PROVIDER" = "discord" ]; then')
-    if a is not None and c is not None and a < c:
-        ind = indent_of(ls[c])
-        cr = "\r" if ls[c].endswith("\r") else ""
-        del ls[a:c]
-        ls[a] = f'{ind}if [ "$PROVIDER" = "discord" ]; then{cr}'
-        changes.append("webhooks: removed telegram test branch (discord elif -> if)")
-    else:
-        warns.append("webhooks: telegram test-branch anchors not found")
-
-    write(path, "\n".join(ls))
+# ---- 4. (Telegram alerts were removed here once; kept since 2027-01-01: one curl per alert, no daemon)
 
 # ---- 5. pkg registry: prune removed-feature names from the native lists ------
 # `native_managed` and `core_system_services` are flat lists of package/service

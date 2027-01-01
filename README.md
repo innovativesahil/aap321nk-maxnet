@@ -31,7 +31,7 @@ no ready-made image. MaxNet, OpenWrt and the offload stack are downloaded from t
 - Status light that shows the operation mode and whether the internet works, working WPS button, LAN/WAN layout that matches the box
 - 160 MHz stays selectable in mesh mode (US region only)
 - Lower CPU use in the status pages and the background daemon
-- Removed, also from the web UI: USB tethering, USB storage and file sharing, ADB phones, web terminal and Telegram alerts
+- Removed, also from the web UI: USB tethering, USB storage and file sharing, ADB phones and the web terminal
 - No updates from the web UI (no check, no download, no upload): its images would go to the slot with your stock firmware
 - The topology page shows the real device: live ports, and what the WPS and reset buttons are set to
 
