@@ -11,14 +11,17 @@ import { computeRgbLedState } from './22-device-info-health.js';
 
 export { ROUTER_IMG_FRONT };
 
-// Centres and sizes in pixels of the 216 x 408 rear picture
-const W = 216, H = 408;
+// A photo shows the whole device; the drawing is the body only, its rim, grille and base are added here
+const PHOTO = '@EXT@' === 'webp';
+// Centres and sizes of the clickable spots, in pixels of the rear picture
+const [W, H] = PHOTO ? [432, 845] : [216, 408];
+const at = (photo, drawing) => { const [x, y, w, h] = PHOTO ? photo : drawing; return { x, y, w, h }; };
 const SPOTS = [
-  { id: 'wps', label: 'WPS', x: 107, y: 43, w: 32, h: 32, round: true },
-  { id: 'reset', label: 'Reset', x: 107, y: 83, w: 20, h: 20, round: true },
-  { id: 'lan1', label: 'LAN 1', x: 107, y: 137, w: 50, h: 57 },
-  { id: 'lan2', label: 'LAN 2', x: 107, y: 214, w: 50, h: 57 },
-  { id: 'wan', label: 'WAN', x: 107, y: 292, w: 50, h: 57 }
+  { id: 'wps', label: 'WPS', round: true, ...at([136, 209, 56, 56], [107, 43, 32, 32]) },
+  { id: 'reset', label: 'Reset', round: true, ...at([136, 274, 36, 36], [107, 83, 20, 20]) },
+  { id: 'lan1', label: 'LAN 1', ...at([137, 359, 82, 100], [107, 137, 50, 57]) },
+  { id: 'lan2', label: 'LAN 2', ...at([137, 482, 82, 100], [107, 214, 50, 57]) },
+  { id: 'wan', label: 'WAN', ...at([138, 604, 82, 100], [107, 292, 50, 57]) }
 ];
 
 // Grille (same height all around) and the white ring it stands on, below the picture of the body
@@ -110,13 +113,13 @@ export function mountRouterPhoto(bodyEl, node) {
   const box = document.createElement('div');
   box.className = 'rtr-photo';
   box.innerHTML = `
-    <div class="rtr-pics"><div class="rtr-body">${BASE}
+    <div class="rtr-pics"><div class="rtr-body${PHOTO ? ' is-photo' : ''}">${PHOTO ? '' : BASE}
       <div class="rtr-rear"><img src="${ROUTER_IMG_REAR}" alt="Router, back">
-        ${NAME}
+        ${PHOTO ? '' : NAME}
         ${SPOTS.map(s => `<button type="button" class="rtr-spot${s.round ? ' is-round' : ''}" data-spot="${s.id}" aria-label="${s.label}"
           style="left:${pc(s.x - s.w / 2, W)};top:${pc(s.y - s.h / 2, H)};width:${pc(s.w, W)};height:${pc(s.h, H)}"></button>`).join('')}
       </div>
-      <i class="rtr-top"></i>
+      ${PHOTO ? '' : '<i class="rtr-top"></i>'}
     </div></div>
     <div class="rtr-rows">
       ${SPOTS.map(s => `<button type="button" class="rtr-row${s.round ? '' : ' is-port'}" data-spot="${s.id}"><b>${s.label}</b><span class="rtr-row-sub">--</span></button>`).join('')}
