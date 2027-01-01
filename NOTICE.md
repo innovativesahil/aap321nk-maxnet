@@ -5,7 +5,7 @@
 | [MaxNet OS](https://github.com/ohhmax/maxnet), Mahendra Mali (Max) | The router system and web UI | See the project: its `LICENSE` file is proprietary since v3.7.71, its README says MIT | Downloaded at build time |
 | [OpenWrt](https://openwrt.org) | Base system, parts of the board files | GPL-2.0 and others | Downloaded at build time |
 | [openwrt-nss-edma](https://github.com/kuncy7/openwrt-nss-edma) and [nss-packages](https://github.com/kuncy7/nss-packages), Stanislaw Pal | NSS offload on IPQ50xx, CPU clock patches | GPL-2.0 and others | Downloaded at build time |
-| [aap321nk-handoff](https://github.com/AKoo7/aap321nk-handoff), AKoo7 | Starting a self-built system on this box | GPL-2.0 | Separate download. `boot/handoff.sh`, `scripts/extract-kernel.py` and `handoff-ack` are based on it |
+| [aap321nk-handoff](https://github.com/AKoo7/aap321nk-handoff), AKoo7 | Starting a self-built system on this box | GPL-2.0 | Separate download. Three files here come from it (commit `f319232`): `boot/handoff.sh` and `overlay/etc/init.d/handoff-ack` are changed versions, `scripts/extract-kernel.py` is a copy |
 
 **What contains MaxNet code:** `patches/maxnet/` and the anchors in `edits/` quote lines of MaxNet so they can be
 changed. They are only meant to be used with a MaxNet checkout, and our licence does not cover those lines.

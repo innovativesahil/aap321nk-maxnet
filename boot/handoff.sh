@@ -1,4 +1,7 @@
 #!/bin/sh
+# From aap321nk-handoff by AKoo7 (https://github.com/AKoo7/aap321nk-handoff), commit f319232, GPL-2.0.
+# Changed for this port, 2026-12 to 2027-01.
+#
 # iduhandoff: cold-boot hand-off stock armv7 -> mainline arm64 OpenWrt (TZ monitor boot).
 #
 # Success is proven by mainline bumping /configs/handoff.ack (its own S00 script) so a failed

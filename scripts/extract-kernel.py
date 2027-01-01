@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# From aap321nk-handoff by AKoo7 (https://github.com/AKoo7/aap321nk-handoff), commit f319232, GPL-2.0.
+# Unchanged apart from this note.
 """Extract a kernel Image out of a dumped AAP321NK UBI "kernel" volume.
 
 The volume layout is  <0x28-byte vendor boot header> + FIT [+ RSA trailer], and the mtd-utils

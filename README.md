@@ -34,6 +34,11 @@ no ready-made image. MaxNet, OpenWrt and the offload stack are downloaded from t
 - Removed: USB, file sharing, ADB, web terminal and Telegram alerts
 - MaxNet's own updater refuses to run on this board, because its images would not boot here
 
+## Built on AKoo7's work
+This port would not start without [**aap321nk-handoff**](https://github.com/AKoo7/aap321nk-handoff) by **AKoo7** (GPL-2.0). The box
+only boots firmware signed by the vendor. AKoo7's kit lets the stock system start first and then hand over to a
+self-built one, without changing anything signed. You need that kit to use this port: get it from their repository.
+
 ## Use it
 1. [Build the image](docs/BUILD.md)
 2. [Install it](docs/INSTALL.md)
