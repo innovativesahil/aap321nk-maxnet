@@ -21,6 +21,7 @@
 .rtr-front { position: relative; display: block; width: 16px; line-height: 0; }
 .rtr-front img { width: 100%; height: auto; display: block; filter: drop-shadow(1px 2px 2px rgba(15, 23, 42, .45)); }
 .rtr-led { position: absolute; left: 21%; top: 81.5%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #94a3b8; }
+.rtr-front.is-photo .rtr-led { left: 50%; top: 89.2%; }
 .rtr-spot { position: absolute; padding: 0; margin: 0; box-sizing: border-box; border: 2px solid transparent; border-radius: 5px; background: transparent; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
 .rtr-spot.is-round { border-radius: 50%; }
 .rtr-spot.is-up { border-color: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, .7); }

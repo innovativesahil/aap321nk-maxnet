@@ -126,7 +126,7 @@ export function mountRouterPhoto(bodyEl, node) {
     </div>`;
   bodyEl.prepend(box);
   const icon = document.getElementById('topoNodeDetailIconBox');
-  if (icon) icon.innerHTML = `<span class="rtr-front"><img src="${ROUTER_IMG_FRONT}" alt="Router, front"><i class="rtr-led"></i></span>`;
+  if (icon) icon.innerHTML = `<span class="rtr-front${PHOTO ? ' is-photo' : ''}"><img src="${ROUTER_IMG_FRONT}" alt="Router, front"><i class="rtr-led"></i></span>`;
   box.querySelectorAll('[data-spot]').forEach(el => {
     const mark = (on) => box.querySelectorAll(`[data-spot="${el.dataset.spot}"]`).forEach(x => x.classList.toggle('is-hot', on));
     el.addEventListener('click', e => openSpot(el.dataset.spot, node, e));
