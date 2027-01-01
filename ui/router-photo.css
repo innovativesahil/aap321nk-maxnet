@@ -1,0 +1,20 @@
+
+/* AAP321NK: router picture in the topology details (apply-frontend-nokia.py) */
+.rtr-photo { display: flex; gap: 14px; align-items: stretch; margin-bottom: 14px; }
+.rtr-pics { position: relative; flex: 0 0 148px; }
+.rtr-rear { position: relative; width: 148px; border-radius: 12px; overflow: hidden; background: #f4f5f6; line-height: 0; }
+.rtr-rear img { width: 100%; height: auto; display: block; }
+.rtr-front { position: relative; display: block; width: 16px; line-height: 0; }
+.rtr-front img { width: 100%; height: auto; display: block; }
+.rtr-led { position: absolute; left: 21%; top: 81.5%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #94a3b8; }
+.rtr-spot { position: absolute; padding: 0; margin: 0; box-sizing: border-box; border: 2px solid transparent; border-radius: 5px; background: transparent; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.rtr-spot.is-round { border-radius: 50%; }
+.rtr-spot.is-up { border-color: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, .7); }
+.rtr-spot.is-hot, .rtr-spot:focus-visible { border-color: #0ea5e9; box-shadow: 0 0 0 3px rgba(14, 165, 233, .3); outline: none; }
+.rtr-rows { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
+.rtr-row { display: block; width: 100%; text-align: left; padding: 6px 9px; border: 1px solid var(--border-main); border-radius: 10px; background: transparent; color: var(--text-main); cursor: pointer; font-family: inherit; }
+.rtr-row.is-hot, .rtr-row:focus-visible { border-color: #0ea5e9; outline: none; }
+.rtr-row b { font-size: 11.5px; font-weight: 700; }
+.rtr-row.is-port b::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #94a3b8; }
+.rtr-row.is-port.is-up b::before { background: #10b981; }
+.rtr-row-sub { display: block; margin-top: 1px; font-size: 10.5px; line-height: 1.4; color: var(--text-muted); overflow-wrap: anywhere; }

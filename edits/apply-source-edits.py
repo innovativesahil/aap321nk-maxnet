@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Apply the safe, verifiable AAP321NK source edits to a MaxNet checkout.
 
-Covers:
-  - OTA guard: refuse sysupgrade OTA on airtel,aap321nk (handoff is unsafe).
+Covers the high-value / low-risk edits (user asks + safety):
+  - OTA guard: refuse sysupgrade OTA on nokia,aap321nk (handoff is unsafe).
   - Telegram channel removal in cgi-bin/webhooks (keep discord + ntfy).
   - rc.local readiness loop: drop smbd/dufs (storage removed), keep tailscaled.
   - sysupgrade.conf + keep.d/maxnet: drop preserved paths for removed features.
@@ -96,14 +96,14 @@ else:
     else:
         guard = [
             'case "$BOARD_NAME" in',
-            '    airtel,aap321nk|*aap321nk*)',
+            '    *aap321nk*)',
             '        set_status "error" 0 "OTA is disabled on the AAP321NK: this device boots via the handoff slot and must be updated through the handoff kit, not sysupgrade." 0 0',
             '        exit 0 ;;',
             'esac',
         ]
         ls[idx + 1 : idx + 1] = guard
         write(path, "\n".join(ls))
-        changes.append("ota worker: added airtel,aap321nk OTA refuse guard")
+        changes.append("ota worker: added AAP321NK OTA refuse guard")
 
 # ---- 4. Telegram removal in cgi-bin/webhooks ---------------------------------
 path = "files/www/cgi-bin/webhooks"
@@ -560,7 +560,11 @@ fi
 """
 try:
     P = "files/etc/rc.button/reset"
-    a = 'run_click_gesture() {\n'; swap(P, a, WPS_FUNC + a, "buttons: WPS pairing")
+    a = 'run_click_gesture() {\n'; t = read(P)
+    if t.count("\nwps_pair() {\n") > 1 and WPS_FUNC in t: # an earlier rerun put it in again after step 21 had changed the first copy
+        write(P, t.replace(WPS_FUNC, "", 1)); changes.append("buttons: removed the second WPS pairing function")
+    elif "\nwps_pair() {\n" in t: warns.append("buttons: WPS pairing: already applied")
+    else: swap(P, a, WPS_FUNC + a, "buttons: WPS pairing")
     a = '\t\treboot)\n\t\t\tlogger -t maxnet_button "${label}: rebooting system"\n'; swap(P, a, RESET_ACTIONS + a, "buttons: PoE and WPS actions")
     a = 'case "$ACTION" in\npressed)\n'
     swap(P, a, '[ "${BUTTON_LIB:-0}" = 1 ] && return 0 # /etc/rc.button/wps only wants the functions above\n\n' + a, "buttons: reset script usable as a library")
@@ -630,6 +634,31 @@ try:
     swap("files/etc/banner", ">> MAXNET AX6000 |", ">> MAXNET AAP321NK |", "banner: model name")
 except Exception as e:
     warns.append(f"banner: skipped ({e})")
+
+# ---- 23. No updates from the web page or the timer -------------------------------------
+# This board starts from the handoff slot. sysupgrade would write to the slot with the stock firmware.
+try:
+    swap("files/usr/bin/maxnet_ota_worker.sh", "    airtel,aap321nk|*aap321nk*)\n", "    *aap321nk*)\n", "ota worker: board name")
+    swap("files/www/cgi-bin/update", "# Fast path: Status & Progress Queries (Instant return, zero network delay)\n", """# AAP321NK-NOOTA: updates are flashed by hand on this board, never from here (also not by file upload)
+if grep -qs aap321nk /tmp/sysinfo/board_name || tr '\\\\0' '\\\\n' < /proc/device-tree/compatible 2>/dev/null | grep -q aap321nk; then
+    case "$ACTION" in
+        ''|status|progress|check) echo '{"status":"disabled","state":"idle","progress":0,"auto_update":false,"message":"Updates are turned off on this router"}' ;;
+        *) echo '{"status":"error","state":"idle","progress":0,"message":"Updates are turned off on this router. Flash new images by hand."}' ;;
+    esac
+    exit 0
+fi
+
+# Fast path: Status & Progress Queries (Instant return, zero network delay)
+""".replace("\\\\", "\\"), "update page: refuses everything on this board")
+    swap("files/usr/bin/maxnet_auto_update.sh", "# 1. Check user Auto-Update preference (default OFF unless explicitly set to \"1\")\n",
+         "grep -qs aap321nk /tmp/sysinfo/board_name && exit 0 # AAP321NK: no OTA\n\n# 1. Check user Auto-Update preference (default OFF unless explicitly set to \"1\")\n", "auto update: never on this board")
+    P = "files/etc/crontabs/root"; t = read(P); u = "\n".join(l for l in t.split("\n") if "maxnet_auto_update" not in l)
+    if u != t: write(P, u); changes.append("crontab: update check removed")
+    P = "files/etc/uci-defaults/99-maxnet-setup"
+    swap(P, "grep -q '/usr/bin/maxnet_auto_update.sh' /etc/crontabs/root 2>/dev/null || \\\n    echo '15 */6 * * * /usr/bin/maxnet_auto_update.sh >/dev/null 2>&1' >> /etc/crontabs/root\n",
+         "sed -i '/maxnet_auto_update/d' /etc/crontabs/root 2>/dev/null # AAP321NK: no OTA\n", "first boot: no update timer")
+except Exception as e:
+    warns.append(f"no updates: skipped ({e})")
 
 # ---- summary -----------------------------------------------------------------
 print("APPLIED:")

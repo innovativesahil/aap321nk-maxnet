@@ -1,4 +1,4 @@
-# MaxNet OS for the Nokia/Airtel AAP321NK, with hardware offload
+# MaxNet OS for the Nokia AAP321NK, with hardware offload
 
 A port of [MaxNet OS](https://github.com/ohhmax/maxnet) (an OpenWrt-based router system) to the **AAP321NK**, the
 indoor unit Airtel ships with its 5G fixed-wireless service. It adds Qualcomm **NSS hardware offload**, which MaxNet
@@ -31,8 +31,9 @@ no ready-made image. MaxNet, OpenWrt and the offload stack are downloaded from t
 - Status light that shows the operation mode and whether the internet works, working WPS button, LAN/WAN layout that matches the box
 - 160 MHz stays selectable in mesh mode (US region only)
 - Lower CPU use in the status pages and the background daemon
-- Removed: USB, file sharing, ADB, web terminal and Telegram alerts
-- MaxNet's own updater refuses to run on this board, because its images would not boot here
+- Removed, also from the web UI: USB tethering, USB storage and file sharing, ADB phones, web terminal and Telegram alerts
+- No updates from the web UI (no check, no download, no upload): its images would go to the slot with your stock firmware
+- The topology page shows the real device: live ports, and what the WPS and reset buttons are set to
 
 ## Built on AKoo7's work
 This port would not start without [**aap321nk-handoff**](https://github.com/AKoo7/aap321nk-handoff) by **AKoo7** (GPL-2.0). The box

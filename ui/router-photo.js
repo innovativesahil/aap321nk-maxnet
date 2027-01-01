@@ -1,0 +1,122 @@
+// AAP321NK: the real device on the topology page. Ports show their live link, buttons the action set for them.
+import ROUTER_IMG_FRONT from '../assets/router-front.@EXT@?no-inline';
+import ROUTER_IMG_REAR from '../assets/router-rear.@EXT@?no-inline';
+import { S } from '../app/store.js';
+import { apiFetch } from './01-core-auth.js';
+import { openSettingPage } from './02-settings-shell.js';
+import { closeTopoNodeDetail, computeNodeInterfaceSlots, showTopoNodeDetail } from './05-topology.js';
+import { WPS_GESTURES, fetchHwGesturesConfig } from './20-edns-hardware-kernel.js';
+import { escapeHtml } from './21-wifi-radar-webui.js';
+import { computeRgbLedState } from './22-device-info-health.js';
+
+export { ROUTER_IMG_FRONT };
+
+// Centres and sizes in pixels of the 216 x 438 rear picture
+const W = 216, H = 438;
+const SPOTS = [
+  { id: 'wps', label: 'WPS', x: 107, y: 43, w: 32, h: 32, round: true },
+  { id: 'reset', label: 'Reset', x: 107, y: 83, w: 20, h: 20, round: true },
+  { id: 'lan1', label: 'LAN 1', x: 107, y: 137, w: 50, h: 57 },
+  { id: 'lan2', label: 'LAN 2', x: 107, y: 214, w: 50, h: 57 },
+  { id: 'wan', label: 'WAN', x: 107, y: 292, w: 50, h: 57 }
+];
+
+const ACTIONS = {
+  toggle_ap_mode: 'Router / AP mode', wifi_toggle: 'Wi-Fi on/off', led_stealth: 'Lights on/off',
+  wps_pair: 'WPS pairing', poe_toggle: 'PoE on/off', reboot: 'Reboot', factory_reset: 'Factory reset'
+};
+
+function buttonLines(list) {
+  const on = list.filter(([, act]) => act && act !== 'disabled' && act !== 'none');
+  return on.length ? on.map(([how, act]) => `${how}: ${ACTIONS[act] || act}`) : ['No action set'];
+}
+
+function portInfo(slot, isWan) {
+  const p = slot?.port || {};
+  const up = String(p.status || '').toLowerCase() === 'up' || p.link_up === true;
+  const spd = Number(p.speed_mbps || 0);
+  const speed = spd >= 1000 ? `${Number((spd / 1000).toFixed(1))} Gbps` : (spd > 0 ? `${spd} Mbps` : '');
+  const lines = [up ? ['Connected', speed].filter(Boolean).join(' · ') : 'No cable'];
+  const child = slot?.child || p.child;
+  if (up && child && (child.name || child.ip)) lines.push(child.name || child.ip);
+  if (isWan && S._poePortState) lines.push(`PoE power ${S._poePortState === 'on' ? 'on' : 'off'}`);
+  return { on: up, lines };
+}
+
+function spotInfo(id, slots) {
+  const g = S._cachedHwGestures || {};
+  const wps = g.wps || {};
+  if (id === 'wps') {
+    const act = (f) => wps[f] || WPS_GESTURES[f][2];
+    return { lines: buttonLines([['Hold 3 s', act('hold')], ['1 press', act('single_click')], ['2 presses', act('double_click')], ['3 presses', act('triple_click')]]) };
+  }
+  if (id === 'reset') {
+    return { lines: buttonLines([['1 press', g.single_click], ['2 presses', g.double_click], ['3 presses', g.triple_click], ['Hold 25 s', g.press_10s || 'factory_reset']]) };
+  }
+  if (id === 'wan') return portInfo(slots.find(s => s.type === 'wan'), true);
+  return portInfo(slots.find(s => s.type === 'lan' && String(s.port?.id || '') === 'root-' + id), false);
+}
+
+function paint(box, node) {
+  const slots = computeNodeInterfaceSlots(node, false);
+  SPOTS.forEach(({ id }) => {
+    const info = spotInfo(id, slots);
+    box.querySelectorAll(`[data-spot="${id}"]`).forEach(el => {
+      if (info.on !== undefined) el.classList.toggle('is-up', info.on);
+      if (el.classList.contains('rtr-spot')) el.title = `${SPOTS.find(s => s.id === id).label}: ${info.lines.join(', ')}`;
+      const t = el.querySelector('.rtr-row-sub');
+      if (t) t.innerHTML = info.lines.map(escapeHtml).join('<br>');
+    });
+  });
+  const leds = window._lastHwLeds || window._lastHwSnap?.leds;
+  const led = document.querySelector('#topoNodeDetailIconBox .rtr-led');
+  if (led && Array.isArray(leds) && leds.length) {
+    const st = computeRgbLedState(leds);
+    led.style.background = st.col;
+    led.style.boxShadow = st.label === 'Off' ? 'none' : `0 0 7px 2px ${st.glow}`;
+    led.parentElement.title = `Light: ${st.label}`;
+  }
+}
+
+function openSpot(id, node, e) {
+  if (id === 'wps' || id === 'reset') {
+    closeTopoNodeDetail();
+    openSettingPage('acc-led-hardware');
+    setTimeout(() => document.getElementById(id === 'wps' ? 'disp_wps_hold' : 'disp_reset_single_click')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 450);
+    return;
+  }
+  const slots = computeNodeInterfaceSlots(node, false);
+  const slot = id === 'wan' ? slots.find(s => s.type === 'wan') : slots.find(s => s.type === 'lan' && String(s.port?.id || '') === 'root-' + id);
+  if (slot) showTopoNodeDetail(slot.port || slot, true, e);
+}
+
+export function mountRouterPhoto(bodyEl, node) {
+  const pc = (v, of) => `${(v / of * 100).toFixed(2)}%`;
+  const box = document.createElement('div');
+  box.className = 'rtr-photo';
+  box.innerHTML = `
+    <div class="rtr-pics">
+      <div class="rtr-rear"><img src="${ROUTER_IMG_REAR}" alt="Router, back">
+        ${SPOTS.map(s => `<button type="button" class="rtr-spot${s.round ? ' is-round' : ''}" data-spot="${s.id}" aria-label="${s.label}"
+          style="left:${pc(s.x - s.w / 2, W)};top:${pc(s.y - s.h / 2, H)};width:${pc(s.w, W)};height:${pc(s.h, H)}"></button>`).join('')}
+      </div>
+    </div>
+    <div class="rtr-rows">
+      ${SPOTS.map(s => `<button type="button" class="rtr-row${s.round ? '' : ' is-port'}" data-spot="${s.id}"><b>${s.label}</b><span class="rtr-row-sub">--</span></button>`).join('')}
+    </div>`;
+  bodyEl.prepend(box);
+  const icon = document.getElementById('topoNodeDetailIconBox');
+  if (icon) icon.innerHTML = `<span class="rtr-front"><img src="${ROUTER_IMG_FRONT}" alt="Router, front"><i class="rtr-led"></i></span>`;
+  box.querySelectorAll('[data-spot]').forEach(el => {
+    const mark = (on) => box.querySelectorAll(`[data-spot="${el.dataset.spot}"]`).forEach(x => x.classList.toggle('is-hot', on));
+    el.addEventListener('click', e => openSpot(el.dataset.spot, node, e));
+    ['mouseenter', 'focus'].forEach(ev => el.addEventListener(ev, () => mark(true)));
+    ['mouseleave', 'blur'].forEach(ev => el.addEventListener(ev, () => mark(false)));
+  });
+  paint(box, node);
+  const again = () => { if (box.isConnected) paint(box, node); };
+  fetchHwGesturesConfig().then(again);
+  apiFetch('/cgi-bin/poe?action=status').then(r => r.json())
+    .then(d => { if (d && d.ok) { S._poePortState = d.enabled ? 'on' : 'off'; again(); } }).catch(() => {});
+}

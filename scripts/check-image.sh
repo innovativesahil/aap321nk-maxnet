@@ -1,7 +1,7 @@
 #!/bin/bash
 # Check the built image and collect what is needed to flash it in $WORK/release. Uses sudo to unpack the rootfs.
 set -u
-P=$(cd "$(dirname "$0")/.." && pwd); W=${WORK:-$P/work}; T=$W/openwrt; B=$T/bin/targets/qualcommax/ipq50xx; R=$W/release; N=openwrt-qualcommax-ipq50xx-airtel_aap321nk; bad=0
+P=$(cd "$(dirname "$0")/.." && pwd); W=${WORK:-$P/work}; T=$W/openwrt; B=$T/bin/targets/qualcommax/ipq50xx; R=$W/release; N=openwrt-qualcommax-ipq50xx-nokia_aap321nk; bad=0
 ok() { echo "ok   $1"; }; no() { echo "BAD  $1"; bad=1; }; ck() { m=$1; shift; if "$@" >/dev/null 2>&1; then ok "$m"; else no "$m"; fi; }
 sudo rm -rf $R $W/chk; mkdir -p $R $W/chk; cd $W/chk
 cp $B/$N-squashfs-factory.ubi $B/$N-squashfs-sysupgrade.bin $B/$N.manifest $P/boot/handoff.sh $R/

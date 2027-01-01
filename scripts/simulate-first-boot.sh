@@ -4,11 +4,11 @@
 W=${WORK:-$(cd "$(dirname "$0")/.." && pwd)/work}; R=$W/chk/root; S=$W/chk/sim; sudo rm -rf $S; sudo cp -a $R $S
 cat > /tmp/insim.sh <<'I'
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin; rm -f /var 2>/dev/null; ln -sfn /tmp /var; mkdir -p /tmp/sysinfo /tmp/lock /tmp/run /tmp/log /tmp/state
-echo airtel,aap321nk > /tmp/sysinfo/board_name; echo "Airtel AAP321NK" > /tmp/sysinfo/model
+echo nokia,aap321nk > /tmp/sysinfo/board_name; echo "Nokia AAP321NK" > /tmp/sysinfo/model
 # nothing here may start services: record the calls instead
 mkdir -p /stub; for c in ubus wifi reboot ifup ifdown sysctl brctl logger ubiattach fw_setenv mtd sleep; do printf '#!/bin/sh\nexit 0\n' > /stub/$c; chmod +x /stub/$c; done; export PATH=/stub:$PATH
 cat > /etc/board.json <<'J'
-{"model":{"id":"airtel,aap321nk","name":"Airtel AAP321NK"},"network":{"lan":{"ports":["lan1","lan2"],"protocol":"static"},"wan":{"device":"wan","protocol":"dhcp"}}}
+{"model":{"id":"nokia,aap321nk","name":"Nokia AAP321NK"},"network":{"lan":{"ports":["lan1","lan2"],"protocol":"static"},"wan":{"device":"wan","protocol":"dhcp"}}}
 J
 [ -e /etc/config/network ] && [ -e /etc/config/system ] || /bin/config_generate >/dev/null 2>&1
 for f in /etc/uci-defaults/*; do ( cd /etc/uci-defaults && . ./${f##*/} ) >/tmp/o 2>&1; r=$?; [ $r = 0 ] || { echo "rc=$r ${f##*/}: $(tail -1 /tmp/o)"; }; done

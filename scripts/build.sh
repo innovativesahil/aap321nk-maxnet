@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the MaxNet image with NSS offload for the Nokia/Airtel AAP321NK, from public sources.
+# Build the MaxNet image with NSS offload for the Nokia AAP321NK, from public sources.
 #   scripts/build.sh            fetch + stage + compile + check
 #   scripts/build.sh stage      fetch + stage only (no compile)
 # Linux (x86_64 or arm64), normal user, ~40 GB free, first run takes hours. WORK= sets the build folder.
@@ -34,6 +34,7 @@ sh "$R/strip/apply-strip.sh" "$X" | grep "overlay strip"
 python3 "$R/edits/apply-source-edits.py" "$X" > "$W/source-edits.log"
 if grep -E "NOT APPLIED|skipped \(" "$W/source-edits.log"; then echo "a source edit no longer fits this MaxNet version" >&2; exit 1; fi
 python3 "$R/edits/apply-frontend-poe.py" "$X" > "$W/frontend-edits.log"
+python3 "$R/edits/apply-frontend-nokia.py" "$X" >> "$W/frontend-edits.log"
 # these two are complete patches against the pinned version
 git -C "$X" checkout -q -- files/www/cgi-bin/status files/usr/bin/led_internet_monitor.sh
 for p in "$R"/patches/maxnet/*.patch; do patch -s -d "$X" -p1 --no-backup-if-mismatch < "$p"; done
@@ -82,7 +83,7 @@ echo "== package selection"
 cd "$T"
 { grep -vE "BUILD_USER|BUILD_DOMAIN|MULTI_PROFILE|PER_DEVICE" .github/ci/ipq50xx/common.config
   cat <<'C'
-CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_airtel_aap321nk=y
+CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_nokia_aap321nk=y
 CONFIG_NSS_MEM_PROFILE_MEDIUM=y
 CONFIG_NSS_FIRMWARE_VERSION_12_5=y
 CONFIG_TARGET_ROOTFS_INITRAMFS=y
@@ -96,7 +97,7 @@ python3 "$X/.github/scripts/write_config.py" "$W/config.maxnet" --target qualcom
 { grep -vE "wpad-basic-mbedtls|PACKAGE_wpad-mbedtls|PACKAGE_tc-tiny|PACKAGE_tailscale|GOLANG" "$W/config.nss"
   grep -E "PACKAGE_|GOLANG|KERNEL_(ZRAM|SLUB|DYNAMIC|DEBUG)" "$W/config.maxnet" | grep -v "tc-tiny"; } > .config
 make defconfig >> "$W/defconfig.log" 2>&1
-for k in TARGET_qualcommax_ipq50xx_DEVICE_airtel_aap321nk PACKAGE_kmod-qca-nss-ecm ATH11K_NSS_SUPPORT PACKAGE_MAC80211_NSS_SUPPORT PACKAGE_wpad-mbedtls PACKAGE_firewall4 PACKAGE_uhttpd PACKAGE_libwebsockets-full PACKAGE_jq PACKAGE_tc-full PACKAGE_kmod-nat46 PACKAGE_zram-swap PACKAGE_tailscale; do
+for k in TARGET_qualcommax_ipq50xx_DEVICE_nokia_aap321nk PACKAGE_kmod-qca-nss-ecm ATH11K_NSS_SUPPORT PACKAGE_MAC80211_NSS_SUPPORT PACKAGE_wpad-mbedtls PACKAGE_firewall4 PACKAGE_uhttpd PACKAGE_libwebsockets-full PACKAGE_jq PACKAGE_tc-full PACKAGE_kmod-nat46 PACKAGE_zram-swap PACKAGE_tailscale; do
 	grep -q "^CONFIG_$k=y" .config || { echo "package selection lost $k" >&2; exit 1; }
 done
 echo "STAGED in $W"; [ "$WHAT" = stage ] && exit 0

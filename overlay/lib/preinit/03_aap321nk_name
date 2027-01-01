@@ -1,0 +1,8 @@
+# Older boot kits carry a device tree with the operator's name in it. Show the maker's name everywhere.
+do_aap321nk_name() {
+	grep -qs '^airtel,aap321nk' /tmp/sysinfo/board_name || return 0
+	echo "nokia,aap321nk" > /tmp/sysinfo/board_name
+	echo "Nokia AAP321NK" > /tmp/sysinfo/model
+}
+
+boot_hook_add preinit_main do_aap321nk_name

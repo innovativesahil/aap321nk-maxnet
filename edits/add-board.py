@@ -61,7 +61,7 @@ i = d.index("&q6v5_wcss {"); d = d[:i] + '''&q6v5_wcss {
 	status = "okay";
 
 	qcom,rproc = <&q6v5_wcss>;
-	qcom,calibration-variant = "Airtel-AAP321NK";
+	qcom,calibration-variant = "Nokia-AAP321NK";
 	qcom,ath11k-fw-memory-mode = <1>;
 };
 
@@ -69,7 +69,7 @@ i = d.index("&q6v5_wcss {"); d = d[:i] + '''&q6v5_wcss {
 	status = "okay";
 
 	qcom,rproc = <&q6v5_wcss>;
-	qcom,calibration-variant = "Airtel-AAP321NK";
+	qcom,calibration-variant = "Nokia-AAP321NK";
 	qcom,ath11k-fw-memory-mode = <1>;
 
 	memory-region = <&q6_region_qcn6122_1>, <&q6_region_ipq5018>, <&m3_dump_qcn6122_1>;
@@ -80,19 +80,19 @@ i = d.index("&q6v5_wcss {"); d = d[:i] + '''&q6v5_wcss {
 
 # --- image recipe
 mk = Q/"image/ipq50xx.mk"; s = rd(mk)
-if "airtel_aap321nk" not in s:
-    blk = re.search(r'define Device/airtel_aap321nk\n.*?TARGET_DEVICES \+= airtel_aap321nk\n', rd(O/"image/ipq50xx.mk"), re.S).group(0)
+if "nokia_aap321nk" not in s:
+    blk = re.search(r'define Device/nokia_aap321nk\n.*?TARGET_DEVICES \+= nokia_aap321nk\n', rd(O/"image/ipq50xx.mk"), re.S).group(0)
     i = s.index("define Device/"); mk.write_text(s[:i] + blk + "\n" + s[i:])
 
 # --- board.d + caldata: take our case arms
-def arms(txt): return re.findall(r'\tairtel,aap321nk\)\n.*?\n\t+;;\n', txt, re.S)
+def arms(txt): return re.findall(r'\tnokia,aap321nk\|\\\n\tairtel,aap321nk\)\n.*?\n\t+;;\n', txt, re.S)
 f = Q/"ipq50xx/base-files/etc/board.d/02_network"; s = rd(f)
-if "airtel,aap321nk" not in s:
+if "nokia,aap321nk" not in s:
     a = arms(rd(O/"ipq50xx/base-files/etc/board.d/02_network.txt")); assert len(a) == 2
     p = s.split("case $board in\n"); assert len(p) == 3, len(p)
     f.write_text(p[0]+"case $board in\n"+a[0]+p[1]+"case $board in\n"+a[1]+p[2])
 f = Q/"ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata"; s = rd(f)
-if "airtel,aap321nk" not in s:
+if "nokia,aap321nk" not in s:
     o = rd(O/"ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata.txt"); done = 0
     for fw, body in re.findall(r'^("[^"]+"(?:\|\\\n"[^"]+")*)\)\n(.*?)(?=^"|^esac)', o, re.S | re.M):
         a = arms(body)

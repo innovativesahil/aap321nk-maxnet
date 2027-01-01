@@ -19,10 +19,10 @@ define Build/mstc-header
 	rm -f $@.crclen
 endef
 
-define Device/airtel_aap321nk
+define Device/nokia_aap321nk
 	$(call Device/FitImage)
 	$(call Device/UbiFit)
-	DEVICE_VENDOR := Airtel
+	DEVICE_VENDOR := Nokia
 	DEVICE_MODEL := AAP321NK
 	SOC := ipq5018
 	KERNEL_LOADADDR := 0x41000000
@@ -44,7 +44,7 @@ define Device/airtel_aap321nk
 		-kmod-usb3 -kmod-usb-dwc3 -kmod-usb-dwc3-qcom -kmod-usb-xhci-hcd \
 		-kmod-usb-core -kmod-usb-common -kmod-usb-roles
 endef
-TARGET_DEVICES += airtel_aap321nk
+TARGET_DEVICES += nokia_aap321nk
 
 define Device/cmcc_mr3000d-ci
 	$(call Device/FitImageLzma)

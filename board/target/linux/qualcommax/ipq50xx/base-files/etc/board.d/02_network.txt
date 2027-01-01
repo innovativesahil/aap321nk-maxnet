@@ -7,6 +7,7 @@ ipq50xx_setup_interfaces()
 {
 	local board="$1"
 	case $board in
+	nokia,aap321nk|\
 	airtel,aap321nk)
 		# AAP321NK: only 2 of the QCA8337 ports are wired to jacks (+ GE-PHY WAN)
 		ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
@@ -48,6 +49,7 @@ ipq50xx_setup_macs()
 {
 	local board="$1"
 	case $board in
+	nokia,aap321nk|\
 	airtel,aap321nk)
 		# Per-unit MACs are provisioned ONLY in the Nokia "cfg" partition, as an
 		# ASCII config string: macaddr 'AA:BB:CC:..'. 0:ART holds just the Atheros

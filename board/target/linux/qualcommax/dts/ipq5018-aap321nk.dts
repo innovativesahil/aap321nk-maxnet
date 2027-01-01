@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 /*
- * Airtel/Nokia AAP321NK IDU (Qualcomm IPQ5018)
+ * Nokia AAP321NK IDU (Qualcomm IPQ5018)
  *
  * Modeled on the Linksys MX2000 / GL-B3000 (same SoC, same radio pair:
  * IPQ5018 integrated 2.4 GHz + QCN6122 5 GHz). Hardware facts taken from
@@ -33,8 +33,8 @@
 #include <dt-bindings/leds/common.h>
 
 / {
-	model = "Airtel/Nokia AAP321NK";
-	compatible = "airtel,aap321nk", "qcom,ipq5018";
+	model = "Nokia AAP321NK";
+	compatible = "nokia,aap321nk", "qcom,ipq5018";
 
 	aliases {
 		serial0 = &blsp1_uart1;
@@ -469,7 +469,7 @@
 
 &q6v5_wcss {
 	/*
-	 * boot-args MUST match the stock Airtel firmware's expectation verbatim
+	 * boot-args MUST match the stock firmware's expectation verbatim
 	 * (taken from the vendor DTS) — the Q6 fw validates the per-userpd boot
 	 * info written to SMEM and a mismatch fatals as "err_smem_ver.2.1",
 	 * crashing the whole Q6. The generic single-entry mx2000-style layout
@@ -488,7 +488,7 @@
 	status = "okay";
 
 	qcom,rproc = <&q6_wcss_pd1>;
-	qcom,ath11k-calibration-variant = "Airtel-AAP321NK";
+	qcom,ath11k-calibration-variant = "Nokia-AAP321NK";
 	qcom,ath11k-fw-memory-mode = <1>;
 	qcom,bdf-addr = <0x4c400000>;
 };
@@ -503,7 +503,7 @@
 
 	qcom,rproc = <&q6_wcss_pd2>;
 	qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
-	qcom,ath11k-calibration-variant = "Airtel-AAP321NK";
+	qcom,ath11k-calibration-variant = "Nokia-AAP321NK";
 	qcom,ath11k-fw-memory-mode = <1>;
 	qcom,bdf-addr = <0x4d100000>;
 	qcom,m3-dump-addr = <0x4df00000>;

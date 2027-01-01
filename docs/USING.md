@@ -46,4 +46,4 @@ Remove the file to start MaxNet again.
 ## Known limits
 - Physical WPS and reset gestures, and WPS pairing with a real device, are only partly tested
 - PPPoE with offload is not tested
-- Do not use MaxNet's update page or a `sysupgrade` image. Update by flashing as in [INSTALL](INSTALL.md)
+- Do not flash a `sysupgrade` image, also not from the command line. Update by flashing as in [INSTALL](INSTALL.md)

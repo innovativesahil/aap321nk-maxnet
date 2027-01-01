@@ -46,7 +46,7 @@ The box now stays in stock until you remove that file.
 Stock drops network connections in its first five minutes. Wait for that before copying.
 ```sh
 # on the PC
-ssh root@192.168.1.1 'cat > /tmp/factory.ubi' < openwrt-qualcommax-ipq50xx-airtel_aap321nk-squashfs-factory.ubi
+ssh root@192.168.1.1 'cat > /tmp/factory.ubi' < openwrt-qualcommax-ipq50xx-nokia_aap321nk-squashfs-factory.ubi
 # on the box
 md5sum /tmp/factory.ubi        # must match the MD5 file
 ubiformat /dev/mtd18 -y -f /tmp/factory.ubi
