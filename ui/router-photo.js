@@ -17,11 +17,11 @@ const PHOTO = '@EXT@' === 'webp';
 const [W, H] = PHOTO ? [432, 845] : [216, 408];
 const at = (photo, drawing) => { const [x, y, w, h] = PHOTO ? photo : drawing; return { x, y, w, h }; };
 const SPOTS = [
-  { id: 'wps', label: 'WPS', round: true, ...at([136, 209, 56, 56], [107, 43, 32, 32]) },
-  { id: 'reset', label: 'Reset', round: true, ...at([136, 274, 36, 36], [107, 83, 20, 20]) },
-  { id: 'lan1', label: 'LAN 1', ...at([137, 359, 82, 100], [107, 137, 50, 57]) },
-  { id: 'lan2', label: 'LAN 2', ...at([137, 482, 82, 100], [107, 214, 50, 57]) },
-  { id: 'wan', label: 'WAN', ...at([138, 604, 82, 100], [107, 292, 50, 57]) }
+  { id: 'wps', label: 'WPS', round: true, ...at([216, 213, 58, 58], [107, 43, 32, 32]) },
+  { id: 'reset', label: 'Reset', round: true, ...at([216, 279, 36, 36], [107, 83, 20, 20]) },
+  { id: 'lan1', label: 'LAN 1', ...at([216, 364, 86, 97], [107, 137, 50, 57]) },
+  { id: 'lan2', label: 'LAN 2', ...at([216, 487, 86, 97], [107, 214, 50, 57]) },
+  { id: 'wan', label: 'WAN', ...at([216, 610, 86, 97], [107, 292, 50, 57]) }
 ];
 
 // Grille (same height all around) and the white ring it stands on, below the picture of the body
