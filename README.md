@@ -42,11 +42,12 @@ More pictures of the interface: [docs/screenshots](docs/screenshots/README.md).
 ## Built on AKoo7's work
 This port would not start without [**aap321nk-handoff**](https://github.com/AKoo7/aap321nk-handoff) by **AKoo7** (GPL-2.0). The box
 only boots firmware signed by the vendor. AKoo7's kit lets the stock system start first and then hand over to a
-self-built one, without changing anything signed. You need that kit to use this port: get it from their repository.
+self-built one, without changing anything signed. Our installer contains the files it needs from that kit; for an
+installation by hand, get the kit from their repository.
 
 ## Use it
 1. Take the [ready-made image](image/README.md), or [build it yourself](docs/BUILD.md)
-2. [Install it](docs/INSTALL.md)
+2. Install it with the [installer](installer/README.md) (experimental, Windows and Linux) or [by hand](docs/INSTALL.md)
 3. [Fallback address, mesh mode and recovery](docs/USING.md)
 
 ## Licence and credits

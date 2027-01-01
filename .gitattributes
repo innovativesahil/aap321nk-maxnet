@@ -4,4 +4,8 @@ image/*.ubi binary
 image/owrt_Image binary
 image/owrt_mem.dtb binary
 /image/** -text
+*.pyz binary
+*.ko binary
+installer/kit/idu_tool binary
+installer/kit/desc_blob.bin binary
 *.webp binary

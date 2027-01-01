@@ -1,4 +1,7 @@
 #!/bin/sh
+# From aap321nk-handoff by AKoo7 (https://github.com/AKoo7/aap321nk-handoff), commit f319232, GPL-2.0.
+# Changed for this port, 2026-12 to 2027-01.
+#
 # iduhandoff: cold-boot hand-off stock armv7 -> mainline arm64 OpenWrt (TZ monitor boot).
 #
 # Success is proven by mainline bumping /configs/handoff.ack (its own S00 script) so a failed
@@ -40,7 +43,14 @@ nss_hold() {
 	fi
 }
 [ -d "$K" ] || { log "kit not mounted - skipping"; exit 0; }
-[ -e $C/handoff.off ] && { log "disarmed (flag)"; exit 0; }
+# handoff.once: hand over this one time although automatic start is off. handoff.off stays, so the
+# start after this one is stock again, whatever happens. The marker goes first, so it cannot repeat.
+if [ -e $C/handoff.off ]; then
+	[ -e $C/handoff.once ] || { log "disarmed (flag)"; exit 0; }
+	rm -f $C/handoff.once $C/handoff.fired; sync
+	[ -e $C/handoff.once ] && { log "one-time start: marker cannot be deleted - staying in stock"; exit 0; }
+	log "one-time start, automatic start stays off"
+fi
 
 ACK=$(tr -dc 0-9 < $C/handoff.ack 2>/dev/null); ACK=${ACK:-0}
 SEEN=$(tr -dc 0-9 < $C/handoff.ack_seen 2>/dev/null); SEEN=${SEEN:-0}
@@ -122,9 +132,9 @@ log "online cpus: $(cat /sys/devices/system/cpu/online)"; sleep 0.5
 # restore_configs has already consumed (extracted+deleted) the tgz this boot - so unless we
 # regenerate it now, with the live qca-ssdk shadow in it, the NEXT boot restores nothing and
 # the whole hand-off evaporates (observed: fires once, then stock boots plain forever after).
-if [ -x /configs/rootkeep.sh ] && [ ! -e /configs/sysupgrade.tgz ]; then
-	log "rebuilding tgz before fire (early fire preempts rootkeep)"
-	sh /configs/rootkeep.sh >/dev/null 2>&1
+if [ ! -e /configs/sysupgrade.tgz ] && { [ -x /configs/rootkeep.sh ] || [ -f /configs/maxnet-keep.sh ]; }; then
+	log "rebuilding tgz before fire (early fire preempts the keeper)"
+	for r in rootkeep.sh maxnet-keep.sh; do [ -f /configs/$r ] && sh /configs/$r >/dev/null 2>&1; done
 	tar tzf /configs/sysupgrade.tgz >/dev/null 2>&1 && log "tgz rebuilt OK: $(tar tzf /configs/sysupgrade.tgz | grep -c .) files" || {
 		log "tgz rebuild FAILED - restoring .good fallback (reverts to 81s hand-off)"
 		[ -e /configs/sysupgrade.tgz.good ] && cp -f /configs/sysupgrade.tgz.good /configs/sysupgrade.tgz
