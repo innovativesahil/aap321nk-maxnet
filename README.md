@@ -14,6 +14,10 @@ no ready-made image. MaxNet, OpenWrt and the offload stack are downloaded from t
 > - You need root on the stock firmware. This repository does not cover how to get it.
 > - MaxNet starts **without a root password**. Set one before you connect it to anything.
 
+![Topology page](docs/screenshots/01-topology.png)
+
+More pictures of the interface: [docs/screenshots](docs/screenshots/README.md).
+
 ## Hardware
 | | |
 |---|---|
